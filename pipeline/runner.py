@@ -48,9 +48,12 @@ def run(
     }
 
     def over_budget() -> bool:
-        """True when this run has spent its allowance."""
+        """True when this run has spent its allowance of money or calls."""
         limit = config.RUN_COST_LIMIT_INR
-        return bool(limit) and usage_total["cost_inr"] >= limit
+        if limit and usage_total["cost_inr"] >= limit:
+            return True
+        calls = config.MAX_RUN_CALLS
+        return bool(calls) and usage_total["calls"] >= calls
 
     def emit(step: str, message: str) -> None:
         """Report progress to the caller, if anyone is listening."""
@@ -165,7 +168,8 @@ def run(
         if config.CACHE_FACTS and result["facts"]:
             store.cache_put(keys[index], result["facts"], result["numbers"])
 
-    if not facts:
+    degraded = not facts
+    if degraded:
         # Say so rather than quietly writing from raw text: everything
         # downstream is weaker without facts.
         emit("extract", "No facts came back; writing from the raw text")
@@ -209,6 +213,8 @@ def run(
             # Better a partial run than a page that never comes back, or a bill
             # nobody expected.
             reason = "time limit" if time.perf_counter() > deadline else "cost limit"
+            if over_budget() and usage_total["calls"] >= config.MAX_RUN_CALLS:
+                reason = "call limit"
             results[output] = _failed(output, f"the run reached its {reason} before this output")
             record("stopped", "-", 0, {}, f"{reason} reached before {output}")
             continue
@@ -279,6 +285,7 @@ def run(
     writer_models = {config.MODELS.get(schemas.spec(name)["model"], "") for name in results}
     run_record = {
         "id": run_id,
+        "degraded": degraded,
         "critic_shares_model": config.MODEL_CRITIC in writer_models,
         "doc_name": doc_name,
         "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -538,49 +545,62 @@ def group_chunks(
     return groups
 
 
-def build_context(chunks: list[str], facts: list[str], numbers: list[str]) -> str:
-    """What the writers see: the facts first, then as much raw text as fits.
-
-    On a long document the facts alone used to fill the budget and the source
-    text was cut entirely, so the writer worked from summaries of summaries.
-    The facts are capped and the text keeps a floor.
-    """
-    head: list[str] = []
-    if facts:
-        head.append("FACTS FROM THE DOCUMENT:\n" + "\n".join(f"- {f}" for f in facts[:60]))
-    if numbers:
-        head.append(
-            "NUMBERS, EXACTLY AS WRITTEN:\n" + "\n".join(f"- {n}" for n in numbers[:40])
-        )
-
-    room = MAX_CONTEXT_CHARS - len("\n\n".join(head)) - len("SOURCE TEXT:\n") - 2
-    room = max(MIN_SOURCE_CHARS, room)
-    return "\n\n".join([*head, "SOURCE TEXT:\n" + sample_text(chunks, room)])
-
-
 def sample_text(chunks: list[str], room: int) -> str:
     """As much of the document as fits, from the start, middle and end.
 
     Taking the first "room" characters meant a long document reached the writer
-    as its opening pages only: the conclusion was never in the prompt. Now the
-    budget is split across four evenly spaced points in the document.
+    as its opening pages only. The budget is split across four evenly spaced
+    points, and each point takes consecutive chunks until its share is full -
+    slicing a single chunk left the sample far short of the budget.
     """
     whole = "\n\n".join(chunks)
     if len(whole) <= room:
         return whole
 
     picks = 4
-    share = max(200, room // picks)
+    share = max(300, room // picks)
     last = len(chunks) - 1
-    indexes = [round(i * last / (picks - 1)) for i in range(picks)]
+    starts = [round(index * last / (picks - 1)) for index in range(picks)]
+
     pieces: list[str] = []
-    for index in dict.fromkeys(indexes):
-        piece = chunks[index][:share]
-        cut = piece.rfind(" ")
-        if cut > share // 2:
-            piece = piece[:cut]
-        pieces.append(piece.strip())
-    return "\n\n".join(pieces)
+    for start in dict.fromkeys(starts):
+        block = ""
+        index = start
+        while index < len(chunks) and len(block) < share:
+            block += ("\n\n" if block else "") + chunks[index]
+            index += 1
+        block = block[:share].strip()
+        if block:
+            pieces.append(block)
+    return "\n\n".join(pieces)[:room]
+
+
+def build_context(chunks: list[str], facts: list[str], numbers: list[str]) -> str:
+    """What the writers see: the facts first, then as much raw text as fits.
+
+    Both halves are budgeted. Facts capped by count alone reached 26,000
+    characters against a 7,000 cap, so the writer was sent four times the
+    context it was told it got and the source text was squeezed to nothing.
+    """
+    budget = MAX_CONTEXT_CHARS
+    head_budget = int(budget * 0.4)
+
+    head: list[str] = []
+    if facts:
+        block = "FACTS FROM THE DOCUMENT:\n" + "\n".join(
+            f"- {fact[:200]}" for fact in facts[:60]
+        )
+        head.append(block[:head_budget])
+    if numbers:
+        left = head_budget - len("\n\n".join(head))
+        if left > 120:
+            block = "NUMBERS, EXACTLY AS WRITTEN:\n" + "\n".join(numbers[:40])
+            head.append(block[:left])
+
+    used = len("\n\n".join(head))
+    room = max(MIN_SOURCE_CHARS, budget - used - len("SOURCE TEXT:\n") - 2)
+    context = "\n\n".join([*head, "SOURCE TEXT:\n" + sample_text(chunks, room)])
+    return context[:budget]
 
 
 def _translation_source(results: dict, text: str) -> str:

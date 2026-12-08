@@ -110,3 +110,40 @@ def test_a_pipe_in_a_flashcard_does_not_break_the_table():
     cards = {"cards": [{"front": "a|b", "back": "c"}]}
     text = exports.markdown("flashcards", cards)
     assert "a\\|b" in text
+
+
+def test_a_negative_number_survives_the_csv_guard():
+    """A cost column of -5 is a number, not a formula."""
+    assert exports.csv_safe("-5") == "-5"
+    assert exports.csv_safe("=cmd") == "'=cmd"
+
+
+def test_markdown_does_not_let_model_text_become_structure():
+    page = exports.markdown("summary", {"summary": "# Heading\n- item", "bullets": [],
+                                        "key_terms": []})
+    assert "\\# Heading" in page
+    assert "\\- item" in page
+
+
+def test_a_quiz_in_word_numbers_its_options_with_letters():
+    import io
+
+    import docx
+
+    data = exports.docx_bytes("quiz", {"questions": [
+        {"question": "Q?", "options": ["a", "b", "c", "d"], "answer_index": 0,
+         "explanation": "e"}]})
+    text = "\n".join(p.text for p in docx.Document(io.BytesIO(data)).paragraphs)
+    assert "A. a" in text and "D. d" in text
+    assert "1. a" not in text
+
+
+def test_a_deck_is_sixteen_by_nine():
+    import io
+
+    from pptx import Presentation
+
+    data = exports.pptx_bytes("slides", {"slides": [
+        {"title": "T", "bullets": ["b"], "notes": "n"}]})
+    deck = Presentation(io.BytesIO(data))
+    assert round(deck.slide_width / deck.slide_height, 2) == 1.78

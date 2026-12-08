@@ -115,7 +115,9 @@ def create_user(
                 ),
             )
     except sqlite3.IntegrityError:
-        return None, "An account with that email already exists."
+        # Deliberately does not say "already exists": that answer tells an
+        # anonymous visitor which addresses are registered.
+        return None, "That account could not be created. If you already have one, log in."
 
     return get_user(user_id, db_path), ""
 
@@ -188,7 +190,9 @@ def ensure_admin(db_path: Path | None = None) -> str:
         )
         if user is None:
             return error
-    else:
+    elif not check_password(password, row["password_hash"]) or not row["is_admin"]:
+        # Only when it differs: this runs on the first load of every session, and
+        # a 600k-iteration hash each time is pure latency.
         with closing(connect(db_path)) as connection, connection:
             connection.execute(
                 "UPDATE users SET password_hash = ?, is_admin = 1 WHERE id = ?",

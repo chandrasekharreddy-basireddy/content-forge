@@ -7,6 +7,8 @@ pipeline/auth.py and pipeline/store.py. No model logic lives in this file.
 """
 
 import json
+import logging
+import time
 
 import pandas as pd
 import streamlit as st
@@ -15,6 +17,8 @@ import streamlit.components.v1 as components
 from pipeline import auth, config, exports, ingest, runner, schemas, store, widgets
 
 st.set_page_config(page_title="Content Forge", page_icon="📄", layout="wide")
+
+log = logging.getLogger("content_forge.app")
 
 OUTPUT_CHOICES = [name for name in schemas.OUTPUT_SPECS if name != "translation"]
 LANGUAGES = {
@@ -38,12 +42,30 @@ def read_upload(name: str, data: bytes) -> str:
 
 
 MAX_LOGIN_ATTEMPTS = 5
+LOGIN_WINDOW_S = 600
+
+# Kept in the process, not in the session: a session-state counter is reset by
+# a page reload, which is exactly what an attacker does.
+_FAILED_LOGINS: dict[str, list[float]] = {}
+
+
+def _too_many_failures(email: str) -> bool:
+    now = time.time()
+    recent = [stamp for stamp in _FAILED_LOGINS.get(email, []) if now - stamp < LOGIN_WINDOW_S]
+    _FAILED_LOGINS[email] = recent
+    return len(recent) >= MAX_LOGIN_ATTEMPTS
+
+
+def _record_failure(email: str) -> None:
+    _FAILED_LOGINS.setdefault(email, []).append(time.time())
 
 
 def main() -> None:
     if "user" not in st.session_state:
         st.session_state["user"] = None
         st.session_state["nonce"] = 0
+        if config.RETENTION_DAYS:
+            store.purge_old_payloads(config.RETENTION_DAYS)
         # One admin account comes from the settings, if they are set. The
         # message is shown on the login screen, not swallowed.
         st.session_state["admin_error"] = auth.ensure_admin()
@@ -82,15 +104,14 @@ def auth_screen() -> None:
     st.caption("Turn one document into a summary, a quiz, flashcards, a report or slides.")
 
     if st.session_state.get("admin_error"):
-        st.error(st.session_state["admin_error"])
-    elif config.ADMIN_EMAIL and auth.get_user_by_email(config.ADMIN_EMAIL) is None:
-        # The address is set but no account exists, so the settings are not
-        # taking effect: usually a missing ADMIN_PASSWORD, or no reboot yet.
-        st.warning(
-            "An admin account is configured but does not exist yet. Check that "
-            "ADMIN_EMAIL and ADMIN_PASSWORD are both in the app secrets and that "
-            "the app has been rebooted."
-        )
+        # Logged for the operator. Not shown: an anonymous visitor has no
+        # business knowing how the admin account is configured.
+        log.warning("admin configuration: %s", st.session_state["admin_error"])
+
+    if not config.SIGNUP_OPEN:
+        login_form()
+        st.caption("Accounts are created by the owner of this deployment.")
+        return
 
     login_tab, signup_tab = st.tabs(["Log in", "Create account"])
 
@@ -102,10 +123,6 @@ def auth_screen() -> None:
 
 
 def login_form() -> None:
-    if st.session_state.get("login_attempts", 0) >= MAX_LOGIN_ATTEMPTS:
-        st.error("Too many failed attempts. Reload the page to try again.")
-        return
-
     with st.form("login"):
         email = st.text_input("Email")
         password = st.text_input("Password", type="password")
@@ -114,13 +131,17 @@ def login_form() -> None:
     if not submitted:
         return
 
+    if _too_many_failures(email.strip().lower()):
+        st.error("Too many failed attempts. Wait ten minutes and try again.")
+        return
+
     user = auth.authenticate(email, password)
     if user is None:
-        st.session_state["login_attempts"] = st.session_state.get("login_attempts", 0) + 1
+        _record_failure(email.strip().lower())
         st.error("Wrong email or password.")
         return
 
-    st.session_state["login_attempts"] = 0
+    _FAILED_LOGINS.pop(email.strip().lower(), None)
     st.session_state["user"] = user
     st.rerun()
 
@@ -221,6 +242,9 @@ def build_tab(user: dict) -> None:
         )
         depth = st.selectbox("Depth", options=["auto", "short", "standard", "deep"], index=0)
         translate = st.checkbox("Also translate the summary", value=False)
+        if translate and not auto_plan and "summary" not in chosen:
+            st.caption("Translation uses the summary; without one it translates the "
+                       "first part of the document instead.")
         language = st.selectbox(
             "Language", options=list(LANGUAGES), index=0, disabled=not translate
         )
@@ -232,6 +256,17 @@ def build_tab(user: dict) -> None:
         if st.session_state.get("last_run"):
             show_result(st.session_state["last_run"], st.session_state.get("last_doc", ""))
         return
+
+    if not user["is_admin"] and (
+        config.GLOBAL_RUNS_PER_DAY or config.GLOBAL_COST_PER_DAY_INR
+    ):
+        today = store.global_today()
+        if config.GLOBAL_RUNS_PER_DAY and today["runs"] >= config.GLOBAL_RUNS_PER_DAY:
+            st.warning("This demo has reached its run limit for today. Try again tomorrow.")
+            return
+        if config.GLOBAL_COST_PER_DAY_INR and today["cost"] >= config.GLOBAL_COST_PER_DAY_INR:
+            st.warning("This demo has reached its cost limit for today. Try again tomorrow.")
+            return
 
     if config.RUNS_PER_DAY and not user["is_admin"]:
         used = store.runs_today(user["id"])
@@ -344,6 +379,11 @@ def show_result(result: dict, doc_name: str, prefix: str = "") -> None:
         f"Depth: {result['plan']['depth']}. "
         f"Took {result['duration_ms'] / 1000:.1f}s across {result['usage']['calls']} calls."
     )
+    if result.get("degraded"):
+        st.warning(
+            "This run found no facts in the document, so it wrote from the raw text. "
+            "The outputs are weaker than usual."
+        )
     if result.get("critic_shares_model"):
         st.caption(
             "The critic is the same model as the writer, so it agrees with it more often. "
@@ -494,7 +534,12 @@ def downloads(name: str, obj: dict, doc_name: str, prefix: str = "") -> None:
 
 
 def history_tab(user: dict) -> None:
-    runs = store.list_runs(limit=100, user_id=user["id"])
+    try:
+        runs = store.list_runs(limit=100, user_id=user["id"])
+    except Exception:  # noqa: BLE001 - a damaged database is not a crash page
+        log.exception("history could not be read")
+        st.error("The history could not be read. The database may be damaged.")
+        return
 
     if not runs:
         st.info("No runs yet. Build one on the Build tab.")
@@ -545,7 +590,12 @@ def admin_tab() -> None:
         st.error("Admins only.")
         return
 
-    overview = store.admin_overview()
+    try:
+        overview = store.admin_overview()
+    except Exception:  # noqa: BLE001
+        log.exception("admin overview failed")
+        st.error("The dashboard could not be read.")
+        return
     totals = overview["totals"]
 
     a, b, c, d = st.columns(4)

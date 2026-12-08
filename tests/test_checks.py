@@ -15,7 +15,9 @@ def long_summary(text: str) -> dict:
     separate shape rule and hide what they are testing.
     """
     padding = " The report sets this out in its opening section. " * 12
-    return {"summary": text + padding, "bullets": ["one", "two", "three"]}
+    # The bullets are words, not digits, so they do not disturb a number test -
+    # and "three" would now be checked as a figure, so they are neutral words.
+    return {"summary": text + padding, "bullets": ["alpha", "beta", "gamma"]}
 
 
 SOURCE = (
@@ -269,3 +271,18 @@ def test_the_critic_role_is_configured():
     from pipeline import config
 
     assert config.MODELS["critic"] == config.MODEL_CRITIC
+
+
+def test_a_fabricated_total_is_not_laundered_by_a_comma():
+    """The critical finding: 2,245 passed because 2 and 245 were both present."""
+    source = "The scheme had 2 phases. It covers 245 districts."
+    assert checks.unsourced_numbers({"summary": "The scheme cost 2,245 crore"}, source) == ["2245"]
+    assert checks.unsourced_numbers({"summary": "9,750 complaints"},
+                                    "9 states and 750 offices") == ["9750"]
+
+
+def test_a_number_written_as_a_word_is_checked():
+    assert checks.unsourced_numbers({"summary": "It covers seven districts"},
+                                    "It covers four districts.") == ["seven"]
+    assert checks.unsourced_numbers({"summary": "It covers four districts"},
+                                    "It covers 4 districts.") == []

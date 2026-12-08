@@ -27,16 +27,16 @@ def sample_record(run_id="abc123"):
 
 def test_a_run_is_saved_and_read_back(temp_db):
     record = sample_record()
-    assert store.save_run(record, db_path=temp_db) is True
+    assert store.save_run(record, db_path=temp_db, user_id="user-a") is True
 
-    fetched = store.get_run("abc123", db_path=temp_db)
+    fetched = store.get_run("abc123", "user-a", db_path=temp_db)
     assert fetched["doc_name"] == "pilot.pdf"
     assert fetched["outputs"]["summary"]["score"] == 5
 
 
 def test_scalar_columns_are_derived_from_the_record(temp_db):
     """The scalar columns are computed here, not in the admin view."""
-    store.save_run(sample_record(), db_path=temp_db)
+    store.save_run(sample_record(), db_path=temp_db, user_id="user-a")
     row = store.list_runs(db_path=temp_db, all_users=True)[0]
     assert row["outputs_count"] == 2
     assert row["avg_score"] == 4.0  # (5 + 3) / 2
@@ -45,7 +45,7 @@ def test_scalar_columns_are_derived_from_the_record(temp_db):
 
 
 def test_saving_twice_updates_rather_than_duplicates(temp_db):
-    store.save_run(sample_record(), db_path=temp_db)
+    store.save_run(sample_record(), db_path=temp_db, user_id="user-a")
     changed = sample_record()
     changed["status"] = "partial"
     store.save_run(changed, db_path=temp_db)
@@ -67,7 +67,7 @@ def test_a_document_name_with_a_comma_is_quoted(temp_db):
     """A comma inside a value must be quoted, or the CSV splits the row."""
     record = sample_record()
     record["doc_name"] = "annual report, 2025.pdf"
-    store.save_run(record, db_path=temp_db)
+    store.save_run(record, db_path=temp_db, user_id="user-a")
     csv_text = store.runs_as_csv(db_path=temp_db, all_users=True)
     assert '"annual report, 2025.pdf"' in csv_text
 
@@ -92,7 +92,7 @@ def test_supabase_is_skipped_when_not_configured(temp_db, monkeypatch):
     calls = []
     monkeypatch.setattr(store.requests, "post", lambda *a, **k: calls.append(a))
 
-    assert store.save_run(sample_record(), db_path=temp_db) is True
+    assert store.save_run(sample_record(), db_path=temp_db, user_id="user-a") is True
     assert calls == []
 
 
@@ -105,7 +105,7 @@ def test_a_configured_supabase_is_attempted(temp_db, monkeypatch):
         status_code = 201
 
     monkeypatch.setattr(store.requests, "post", lambda *a, **k: calls.append(a) or Response())
-    assert store.save_run(sample_record(), db_path=temp_db) is True
+    assert store.save_run(sample_record(), db_path=temp_db, user_id="user-a") is True
     assert len(calls) == 1
 
 
@@ -113,8 +113,9 @@ def test_keep_payload_false_stores_scalars_only(temp_db):
     """The history table needs counts, not the document text."""
     record = sample_record()
     record["doc_name"] = "pilot.txt"
-    store.save_run(record, db_path=temp_db, supabase=False, keep_payload=False)
-    fetched = store.get_run("abc123", db_path=temp_db)
+    store.save_run(record, db_path=temp_db, supabase=False, keep_payload=False,
+                   user_id="user-a")
+    fetched = store.get_run("abc123", "user-a", db_path=temp_db)
     assert "outputs" not in fetched
     assert fetched["status"] == record["status"]
 
@@ -123,7 +124,7 @@ def test_a_csv_cell_starting_with_an_equals_sign_is_neutralised(temp_db):
     """Otherwise a filename becomes a formula when the CSV is opened."""
     record = sample_record()
     record["doc_name"] = "=cmd|' /C calc'!A0.pdf"
-    store.save_run(record, db_path=temp_db)
+    store.save_run(record, db_path=temp_db, user_id="user-a")
     csv_text = store.runs_as_csv(db_path=temp_db, all_users=True)
     assert "'=cmd" in csv_text
     assert ",=cmd" not in csv_text
@@ -140,8 +141,8 @@ def test_a_dead_supabase_does_not_lose_the_run(temp_db, monkeypatch):
         raise requests.RequestException("no route to host")
 
     monkeypatch.setattr(store.requests, "post", explode)
-    assert store.save_run(sample_record(), db_path=temp_db) is True
-    assert store.get_run("abc123", db_path=temp_db) is not None
+    assert store.save_run(sample_record(), db_path=temp_db, user_id="user-a") is True
+    assert store.get_run("abc123", "user-a", db_path=temp_db) is not None
 
 
 def test_configured_paths_are_always_absolute(monkeypatch):
@@ -253,7 +254,7 @@ def test_the_admin_overview_has_every_section(temp_db):
 
 def test_the_admin_overview_works_before_any_account_exists(temp_db):
     """The users table may not exist yet; the dashboard must not raise."""
-    store.save_run(sample_record(), db_path=temp_db)
+    store.save_run(sample_record(), db_path=temp_db, user_id="user-a")
     overview = store.admin_overview(db_path=temp_db)
     assert overview["users"] == 0
     assert overview["per_user"] == []
@@ -284,3 +285,20 @@ def test_runs_today_counts_only_this_account(temp_db):
     assert store.runs_today("user-a", db_path=temp_db) == 1
     assert store.runs_today("user-b", db_path=temp_db) == 1
     assert store.runs_today("user-c", db_path=temp_db) == 0
+
+
+def test_a_failed_run_is_not_charged_to_the_daily_allowance(temp_db):
+    from datetime import UTC, datetime
+
+    today = datetime.now(UTC).isoformat(timespec="seconds")
+    failed = sample_record("run-f")
+    failed["created_at"] = today
+    failed["status"] = "failed"
+    failed["outputs"] = {}
+    store.save_run(failed, db_path=temp_db, user_id="user-a")
+
+    ok = sample_record("run-ok")
+    ok["created_at"] = today
+    store.save_run(ok, db_path=temp_db, user_id="user-a")
+
+    assert store.runs_today("user-a", db_path=temp_db) == 1

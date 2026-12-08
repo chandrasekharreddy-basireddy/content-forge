@@ -142,13 +142,33 @@ RUN_TIMEOUT_S = int(_num("RUN_TIMEOUT_S", 240))
 # A runaway document costs a few rupees; this is the guard, not the budget.
 RUN_COST_LIMIT_INR = _num("RUN_COST_LIMIT_INR", 5)
 
+# Model calls one run may make. Six extraction groups plus five outputs with two
+# repairs each is about 37, so this is the backstop rather than the plan.
+MAX_RUN_CALLS = int(_num("MAX_RUN_CALLS", 40))
+
 # Extraction groups are independent, so they can go out together. Set to 1 to
 # force one call at a time.
 EXTRACT_WORKERS = int(_num("EXTRACT_WORKERS", 3))
 
 # Runs one account may make in a day. 0 means no limit. The admin account is
-# never limited, so the owner can always demonstrate the app.
+# never limited, so the owner can always demonstrate the app. Failed runs are
+# not counted against it.
 RUNS_PER_DAY = int(_num("RUNS_PER_DAY", 20))
+
+# Runs and rupees per day across every account together. A per-account limit is
+# bypassed by creating another account, so this is the limit that actually
+# protects the key. 0 means no limit.
+GLOBAL_RUNS_PER_DAY = int(_num("GLOBAL_RUNS_PER_DAY", 60))
+GLOBAL_COST_PER_DAY_INR = _num("GLOBAL_COST_PER_DAY_INR", 100)
+
+# Whether strangers can create an account. False runs a closed demo where the
+# owner creates accounts.
+SIGNUP_OPEN = (_secret("SIGNUP_OPEN") or "true").strip().lower() not in (
+    "0", "false", "no", ""
+)
+
+# Delete the stored payload of runs older than this many days. 0 keeps them.
+RETENTION_DAYS = int(_num("RETENTION_DAYS", 0))
 
 # Refuse documents larger than this.
 MAX_UPLOAD_BYTES = int(_num("MAX_UPLOAD_BYTES", 10 * 1024 * 1024))

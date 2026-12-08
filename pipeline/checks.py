@@ -55,7 +55,7 @@ def _scan(text: str) -> list[tuple[str, float, bool, str]]:
     return found
 
 
-def _appears(draft: tuple, source: list[tuple]) -> bool:
+def _appears(draft: tuple, source: list[tuple], source_compact: str = "") -> bool:
     """Is this draft number present in the source?
 
     Written exactly, it must appear exactly. Written in a different form -
@@ -72,13 +72,13 @@ def _appears(draft: tuple, source: list[tuple]) -> bool:
             return True
 
     # A list of references ("ts:143,157,169,185") reads as one huge number.
-    # If every part of it is in the source then it is a list, not a figure,
-    # and flagging it would fail a correct draft.
+    # Accepting one because its fragments appear somewhere let "2,245 crore"
+    # pass against a source holding "2 phases" and "245 districts", which is
+    # the one failure this check exists to prevent. The list has to appear in
+    # the source as written, spaces after the commas ignored.
     parts = [part.strip() for part in raw.split(",") if part.strip()]
-    if len(parts) > 1:
-        source_parts = {item[0] for item in source}
-        if all(part in source_parts for part in parts):
-            return True
+    if len(parts) >= 3 and not had_suffix and raw in source_compact:
+        return True
 
     # A plain number is only compared with source numbers that carried a
     # magnitude suffix, so 2006 cannot pass as 2026.
@@ -88,6 +88,33 @@ def _appears(draft: tuple, source: list[tuple]) -> bool:
         if source_value and abs(source_value - value) <= max(0.01 * value, 1):
             return True
     return False
+
+
+# Number words a draft can use instead of digits. "Seven districts" when the
+# source says four is the same fabrication as "7 districts", and it was never
+# checked because the scan only looked at digits.
+NUMBER_WORDS = {
+    "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+    "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13,
+    "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
+    "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40,
+    "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+}
+
+# Units are not figures: "crore" and "million" describe a number rather than
+# being one, and flagging them would fail every Indian document.
+
+WORD_NUMBER = re.compile(r"\b(" + "|".join(NUMBER_WORDS) + r")\b", re.IGNORECASE)
+
+
+def word_numbers_in(text: str) -> list[str]:
+    """Every number written as a word, in order, deduplicated."""
+    seen: list[str] = []
+    for match in WORD_NUMBER.finditer(text or ""):
+        word = match.group(1).lower()
+        if word not in seen:
+            seen.append(word)
+    return seen
 
 
 def text_of(draft, output: str | None = None) -> str:
@@ -129,12 +156,25 @@ def unsourced_numbers(draft, source: str, output: str | None = None) -> list[str
     Returns the values, deduplicated, so the defect line can name them.
     """
     source_numbers = _scan(source)
+    # The same text with the spaces after commas removed, so a reference list
+    # written "143,157,169" is found in a source that wrote "143, 157, 169".
+    source_compact = re.sub(r",\s+", ",", source or "")
     missing: list[str] = []
-    for item in _scan(text_of(draft, output)):
-        if _appears(item, source_numbers):
+    draft_text = text_of(draft, output)
+    for item in _scan(draft_text):
+        if _appears(item, source_numbers, source_compact):
             continue
         if item[0] not in missing:
             missing.append(item[0])
+
+    # The same check for a figure written as a word. It is sourced when the
+    # word or its digits appear, so "four" matches a source that wrote "4".
+    source_lower = (source or "").lower()
+    for word in word_numbers_in(draft_text):
+        if word in source_lower or str(NUMBER_WORDS[word]) in source_compact:
+            continue
+        if word not in missing:
+            missing.append(word)
 
     # Longest first: a fabricated "974.55" is more informative than "9".
     missing.sort(key=len, reverse=True)

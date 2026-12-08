@@ -386,3 +386,21 @@ def test_no_cost_limit_means_no_limit(sample_text, monkeypatch):
     record = runner.run("pilot.txt", sample_text, outputs=["summary"],
                         call=FakeModel(scores=[5] * 20))
     assert record["status"] == "ok"
+
+
+def test_the_writer_context_never_exceeds_its_cap():
+    """Facts capped by count alone reached 26,000 characters against 7,000."""
+    chunks = ["word " * 400 for _ in range(60)]
+    facts = ["fact " * 100 for _ in range(60)]
+    context = runner.build_context(chunks, facts, ["1", "2"])
+
+    assert len(context) <= runner.MAX_CONTEXT_CHARS
+    assert "SOURCE TEXT:" in context
+    assert len(context.split("SOURCE TEXT:")[-1]) > 1000
+
+
+def test_the_evidence_sample_uses_its_whole_budget():
+    chunks = [f"chunk {i} " + "water " * 200 for i in range(40)]
+    evidence = runner.sample_text(chunks, 12000)
+    assert len(evidence) > 9000
+    assert "chunk 0" in evidence

@@ -139,7 +139,7 @@ def evaluate(
                 "document": path.name,
                 "rouge_l_precision": scores["precision"],
                 "rouge_l_recall": scores["recall"],
-                "rouge_l_f1": scores["f1"],
+                "rouge_l_f_beta": scores["f_beta"],
                 "judge_faithfulness": judged.get("faithfulness", 0),
                 "judge_coverage": judged.get("coverage", 0),
                 "judge_concision": judged.get("concision", 0),
@@ -150,7 +150,8 @@ def evaluate(
                 "duration_ms": record["duration_ms"],
             }
         )
-        print(f"ROUGE-L F1 {scores['f1']:.3f}, faithfulness {judged.get('faithfulness')}/5")
+        score = scores["f_beta"]
+        print(f"ROUGE-L F-beta (1.2) {score:.3f}, faithfulness {judged.get('faithfulness')}/5")
 
     return rows, pairs
 
@@ -161,13 +162,13 @@ def report(rows: list[dict], pairs: list[tuple[str, str]]) -> None:
         return
 
     print()
-    print(f"{'document':28} {'R-L P':>6} {'R-L R':>6} {'R-L F1':>7} "
+    print(f"{'document':28} {'R-L P':>6} {'R-L R':>6} {'R-L Fb':>7} "
           f"{'faith':>6} {'cover':>6} {'conc':>5}")
     print("-" * 74)
     for row in rows:
         print(
             f"{row['document'][:28]:28} {row['rouge_l_precision']:>6.3f} "
-            f"{row['rouge_l_recall']:>6.3f} {row['rouge_l_f1']:>7.3f} "
+            f"{row['rouge_l_recall']:>6.3f} {row['rouge_l_f_beta']:>7.3f} "
             f"{row['judge_faithfulness']:>6} {row['judge_coverage']:>6} "
             f"{row['judge_concision']:>5}"
         )
@@ -178,13 +179,14 @@ def report(rows: list[dict], pairs: list[tuple[str, str]]) -> None:
     print("-" * 74)
     print(
         f"{'mean':28} {mean('rouge_l_precision'):>6.3f} "
-        f"{mean('rouge_l_recall'):>6.3f} {mean('rouge_l_f1'):>7.3f} "
+        f"{mean('rouge_l_recall'):>6.3f} {mean('rouge_l_f_beta'):>7.3f} "
         f"{mean('judge_faithfulness'):>6.2f} {mean('judge_coverage'):>6.2f} "
         f"{mean('judge_concision'):>5.2f}"
     )
     corpus = corpus_rouge_l(pairs)
+    corpus_fb = corpus["f_beta"]
     print(
-        f"\n{count} documents, corpus ROUGE-L F1 {corpus['f1']:.3f}, "
+        f"\n{count} documents, corpus ROUGE-L F-beta (1.2) {corpus_fb:.3f}, "
         f"total cost ₹{sum(r['cost_inr'] for r in rows):.4f}"
     )
     print("ROUGE-L is word overlap, not correctness. Report the judge score too.")

@@ -112,7 +112,7 @@ right default for a fresh clone.
 | Prompts | YAML files in `prompts/`, loaded with PyYAML |
 | Storage | SQLite (optional Supabase mirror) |
 | Exports | python-docx, python-pptx, csv, json |
-| Tests | pytest, 169 tests, no network needed |
+| Tests | pytest, 197 tests, no network needed |
 
 ## 5. Run it locally
 
@@ -162,8 +162,13 @@ Two things to know about the hosted version:
 - **Two limits per run.** A run stops starting new work at `RUN_COST_LIMIT_INR`
   (₹5 by default) or `RUN_TIMEOUT_S` (240 seconds), and ships whatever it has
   already produced.
-- **A daily limit.** Each account gets 20 runs a day (`RUNS_PER_DAY`), so one
-  visitor cannot spend the whole key. The admin account is never limited.
+- **Daily limits.** Each account gets 20 runs a day (`RUNS_PER_DAY`) and the
+  whole deployment gets 60 runs and ₹100 a day (`GLOBAL_RUNS_PER_DAY`,
+  `GLOBAL_COST_PER_DAY_INR`): a per-account limit is bypassed by creating another
+  account. Failed runs are not counted. The admin is never limited.
+- **Sign-up is open by default.** Set `SIGNUP_OPEN=false` to close it and create
+  accounts yourself. There is no email verification, so the global cap is what
+  protects the key.
 - **The database resets.** Streamlit Cloud wipes the filesystem when the app
   restarts, so accounts and history are lost on a reboot and the admin account is
   recreated from the secrets. The optional Supabase mirror copies the run log
@@ -188,7 +193,7 @@ pipeline/
   auth.py              accounts, password hashing, the admin flag
 prompts/               five YAML prompts
 scripts/cli.py         run the pipeline from a terminal
-tests/                 169 offline tests, including the app screens
+tests/                 197 offline tests, including the app screens
 evals/                 test documents, ROUGE-L and an LLM judge
 sql/schema.sql         the optional Supabase table and view
 .github/workflows/     CI: lint, tests and a fake-model smoke test
@@ -200,7 +205,7 @@ docs/report.md         project report
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q          # 169 tests, all offline
+pytest -q          # 197 tests, all offline
 ruff check .       # lint
 ```
 
@@ -211,8 +216,10 @@ never need an API key. CI runs the same commands on Python 3.11 and 3.12.
 
 Cost is computed per call from token counts and the rates in `.env`
 (`RATE_IN_PER_M`, `RATE_OUT_PER_M`, rupees per million tokens). Every run shows
-its cost and token count in the app, and the History tab totals the cost. A summary
-plus a quiz from a two-page document costs a few paise at Sarvam's list price.
+its cost and token count in the app, and the History tab totals the cost.
+Measured on a two-page document with the rates shipped in `.env.example`: about
+₹0.20 for a summary and a quiz, and ₹0.65 to ₹1.00 for all five outputs. Those
+rates are placeholders, so check the pricing page and put your own numbers in.
 Set `RATE_TRANSLATE_PER_M` if you want translation counted too; it is 0 by
 default because it is billed per character.
 

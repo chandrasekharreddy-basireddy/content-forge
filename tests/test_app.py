@@ -110,12 +110,17 @@ def test_the_admin_tab_survives_an_empty_database(app_db, monkeypatch):
     assert any("No runs yet" in info.value for info in at.info)
 
 
-def test_a_weak_admin_password_is_shown_on_the_login_screen(app_db, monkeypatch):
+def test_a_weak_admin_password_is_logged_not_shown(app_db, monkeypatch, caplog):
+    """A visitor has no business knowing how the admin account is configured."""
     monkeypatch.setattr(config, "ADMIN_EMAIL", "admin@example.com")
     monkeypatch.setattr(config, "ADMIN_PASSWORD", "short")
 
-    at = boot()
-    assert "at least 8" in " ".join(error.value for error in at.error)
+    with caplog.at_level("WARNING"):
+        at = boot()
+
+    assert not at.exception
+    assert not any("at least 8" in error.value for error in at.error)
+    assert any("admin configuration" in record.message for record in caplog.records)
 
 
 def test_logging_out_returns_to_the_login_screen_and_forgets_the_user(app_db):

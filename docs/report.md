@@ -63,6 +63,12 @@ file name, the generated outputs and the run trace.
 
 ## 3. Design and workflow
 
+An **agent** here means one prompt role with its own instructions and its own
+model call: the extractor, the planner, the writer and the critic. They are not
+independent processes and they do not message each other; they are functions
+that a single loop calls in order, and the word is used because that is what the
+problem statement asks for.
+
 ```
 upload -> text -> chunks -> facts -> plan -> write -> critique -> repair -> export
                                     |                       ^
@@ -161,10 +167,10 @@ defect naming it, whatever the model decided.
 | Validation | hand-written in `schemas.py` | explicit error messages, one dependency fewer |
 | Application | Streamlit | upload, progress, downloads and history in one file |
 | Prompts | YAML + PyYAML | editable and diffable outside the code |
-| Storage | SQLite, optional Supabase mirror | works offline; syncs when configured |
+| Storage | SQLite, optional Supabase mirror | works offline; the mirror is a one-way copy |
 | Accounts | SQLite + PBKDF2-SHA256 | no external auth service needed for a course project |
 | Exports | python-docx, python-pptx, csv, json | real files, not text dumps |
-| Testing | pytest, 169 offline tests | no network, no API key needed |
+| Testing | pytest, 197 offline tests | no network, no API key needed |
 | CI | GitHub Actions | lint and tests on Python 3.11 and 3.12 |
 
 ## 6. Implemented features
@@ -212,7 +218,7 @@ a small JSON column written at save time.
 `evals/` holds eleven test documents, each with a reference summary. Eight are
 Wikipedia articles (CC BY-SA 4.0) trimmed to between 950 and 1,400 words, and
 three are short synthetic documents written for the harness. `evals/run_eval.py` runs the
-summary output over the set and reports ROUGE-L F1 against the reference plus a
+summary output over the set and reports ROUGE-L F-beta against the reference plus a
 faithfulness score from an LLM judge, using `prompts/judge.yaml`.
 
 The harness also runs offline on the fake model, which is how it is checked
@@ -228,11 +234,15 @@ One run of `python evals/run_eval.py` over all eleven documents, on 8 December
 |---|---|
 | ROUGE-L precision | 0.253 |
 | ROUGE-L recall | 0.564 |
-| ROUGE-L F1 | 0.374 |
+| ROUGE-L F-beta (β=1.2) | 0.374 |
 | Faithfulness (judge, /5) | 4.55 |
 | Coverage (judge, /5) | 3.82 |
 | Concision (judge, /5) | 2.91 |
 | Cost | about ₹0.13 per document |
+
+To reproduce it: `python evals/run_eval.py` with a key set. The F-beta column is
+weighted towards recall (β=1.2), not F1, and the judge is an LLM scoring against
+a reference summary, so treat both as approximate.
 
 The shape of that table is the honest result. Recall (0.56) is more than double
 precision (0.25) because the generated summaries carry more of the document
@@ -241,7 +251,7 @@ but concision is the weakest score at 2.91. The system is not inventing things;
 it is saying too much, and that is where further work starts.
 
 Three changes were measured against a first run of the same set, which scored
-ROUGE-L F1 0.349, coverage 3.45, concision 2.64 at about ₹0.17 per document:
+ROUGE-L F-beta 0.349, coverage 3.45, concision 2.64 at about ₹0.17 per document:
 sending the writer four evenly spaced parts of a long document instead of its
 opening, raising the reply limit to 8,192 tokens so a deep deck is not cut off
 mid-JSON, and naming the exact number of items in the JSON schema. A separate
@@ -262,7 +272,7 @@ second run of the same command will not produce the same table.
 
 What the build established, and what can be checked without a key:
 
-- 169 tests pass offline and lint is clean, on Python 3.11 and 3.12.
+- 197 tests pass offline and lint is clean, on Python 3.11 and 3.12.
 - The pipeline produces a complete run on the fake model, including the repair
   loop, the trace and the exports.
 - The number check rejects a draft that contains a figure the source does not
@@ -306,7 +316,7 @@ the fixes that mattered most:
 ## 10. Implementation notes
 
 About 3,700 lines of Python: eleven pipeline modules, the Streamlit app and a
-terminal runner, plus 169 tests and CI on two Python versions. Two files are
+terminal runner, plus 197 tests and CI on two Python versions. Two files are
 worth reading first: `pipeline/runner.py` for the workflow and `pipeline/llm.py`
 for the only place that talks to the provider.
 
@@ -328,13 +338,14 @@ time, because it is written three times.
   long document contributes fewer details than the head.
 - **The critic is the same model family as the writer.** A different model as
   the judge would reduce the chance of both agreeing on the same mistake.
-- **No caching.** Running the same document twice pays twice. Hashing the input
-  and storing the outputs would fix that, and it is the first thing to add.
+- **Only extraction is cached.** The facts pulled from a document are reused,
+  keyed by its text and the settings; a generated summary or quiz is produced
+  again on every run.
 - **Accounts live in SQLite.** On a hosted instance the file is wiped on restart,
   so accounts and history are lost with it. A real deployment would move accounts
   to a managed auth service; the Supabase mirror exists for the run log only.
 
-Future work, in the order it would be worth doing: response caching, a second
+Future work, in the order it would be worth doing: caching the outputs too, a second
 model as critic, a proper multilingual evaluation set, and a per-user quota so
 the app can be shared without sharing one API key.
 

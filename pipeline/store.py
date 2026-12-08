@@ -23,6 +23,11 @@ COLUMNS = (
     "user_id, outputs"
 )
 
+INDEXES = (
+    "CREATE INDEX IF NOT EXISTS runs_user_created ON runs (user_id, created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS runs_created ON runs (created_at DESC)",
+)
+
 CREATE_CACHE = """
 CREATE TABLE IF NOT EXISTS extract_cache (
     key        TEXT PRIMARY KEY,
@@ -66,6 +71,8 @@ def connect(db_path: Path | None = None) -> sqlite3.Connection:
     connection.execute(CREATE_TABLE)
     connection.execute(CREATE_CACHE)
     _migrate(connection)
+    for statement in INDEXES:
+        connection.execute(statement)
     connection.commit()
     return connection
 
@@ -213,18 +220,13 @@ def list_runs(
     return [dict(row) for row in rows]
 
 
-def get_run(
-    run_id: str, db_path: Path | None = None, user_id: str | None = None
-) -> dict | None:
+def get_run(run_id: str, user_id: str, db_path: Path | None = None) -> dict | None:
     """One full run, payload included, or None.
 
-    Pass user_id to get a run only when it belongs to that account.
+    The owner is required: a caller that forgot it used to get anybody's run.
     """
-    sql = "SELECT payload FROM runs WHERE id = ?"
-    params: tuple = (run_id,)
-    if user_id:
-        sql += " AND user_id = ?"
-        params = (run_id, user_id)
+    sql = "SELECT payload FROM runs WHERE id = ? AND user_id = ?"
+    params: tuple = (run_id, user_id)
     with closing(connect(db_path)) as connection:
         row = connection.execute(sql, params).fetchone()
     if row is None:
@@ -414,15 +416,32 @@ def per_user(db_path: Path | None = None) -> list[dict]:
 
 
 def runs_today(user_id: str, db_path: Path | None = None) -> int:
-    """How many runs this account has made today, in local time."""
+    """Runs this account made today that produced something.
+
+    A failed run is not charged to the allowance: being locked out after twenty
+    failures, with nothing to show for them, is the worst outcome available.
+    """
     offset = f"{config.TZ_OFFSET_MINUTES:+d} minutes"
     with closing(connect(db_path)) as connection:
         row = connection.execute(
             "SELECT COUNT(*) AS n FROM runs WHERE user_id = ? "
+            "AND status <> 'failed' AND outputs_count > 0 "
             "AND date(created_at, ?) = date('now', ?)",
             (user_id, offset, offset),
         ).fetchone()
     return row["n"]
+
+
+def global_today(db_path: Path | None = None) -> dict:
+    """Runs and rupees spent today across every account."""
+    offset = f"{config.TZ_OFFSET_MINUTES:+d} minutes"
+    with closing(connect(db_path)) as connection:
+        row = connection.execute(
+            "SELECT COUNT(*) AS runs, COALESCE(SUM(cost_inr), 0) AS cost FROM runs "
+            "WHERE status <> 'failed' AND date(created_at, ?) = date('now', ?)",
+            (offset, offset),
+        ).fetchone()
+    return {"runs": row["runs"], "cost": round(row["cost"], 4)}
 
 
 def count_users(db_path: Path | None = None) -> int:
@@ -491,3 +510,17 @@ def cache_put(key: str, facts: list[str], numbers: list[str], db_path: Path | No
             )
     except sqlite3.Error as exc:
         log.warning("could not cache facts: %s", exc)
+
+
+def purge_old_payloads(days: int, db_path: Path | None = None) -> int:
+    """Forget the content of runs older than "days", keeping their counters."""
+    if days <= 0:
+        return 0
+    offset = f"{days} days"
+    with closing(connect(db_path)) as connection, connection:
+        cursor = connection.execute(
+            "UPDATE runs SET payload = '{}' "
+            "WHERE payload <> '{}' AND created_at < datetime('now', ?)",
+            (f"-{offset}",),
+        )
+    return cursor.rowcount

@@ -47,7 +47,8 @@ def test_the_same_email_cannot_sign_up_twice(temp_db):
     auth.create_user("asha@example.com", "secret123", db_path=temp_db)
     user, error = auth.create_user("asha@example.com", "otherpass", db_path=temp_db)
     assert user is None
-    assert "already exists" in error
+    # Deliberately does not confirm that the address exists.
+    assert "could not be created" in error
 
 
 def test_email_is_case_and_space_insensitive(temp_db):

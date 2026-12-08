@@ -1,0 +1,14 @@
+# The direct dependencies, pinned to the versions this project was tested
+# with. Streamlit Cloud installs requirements.txt; this file is for
+# reproducing a build. Transitive versions are not pinned.
+# Refresh with: pip install -r requirements-dev.txt && python -c "..."
+streamlit==1.68.0
+requests==2.34.2
+python-dotenv==1.2.4
+PyYAML==6.0.3
+pypdf==7.2.0
+python-docx==1.2.0
+python-pptx==1.0.2
+pandas==3.1.2
+pytest==9.2.0
+ruff==0.17.6

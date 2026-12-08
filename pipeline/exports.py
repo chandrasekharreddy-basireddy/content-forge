@@ -12,6 +12,23 @@ from pathlib import Path
 
 from . import schemas
 
+STRUCTURE = re.compile(r"^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s)")
+
+
+def md_safe(text: str) -> str:
+    """Model prose, with anything that would become document structure escaped.
+
+    A document that contains "# Heading" or "![x](http://...)" must not turn
+    into a heading, or make the reader's browser fetch a URL.
+    """
+    lines = []
+    for line in str(text).splitlines():
+        line = line.replace("![", "!\\[")
+        if STRUCTURE.match(line):
+            line = "\\" + line
+        lines.append(line)
+    return "\n".join(lines)
+
 
 def markdown(output: str, obj: dict, doc_name: str = "") -> str:
     """The universal export: readable in GitHub, Notion, VS Code and a terminal."""
@@ -23,11 +40,11 @@ def markdown(output: str, obj: dict, doc_name: str = "") -> str:
     lines.append("")
 
     if output == "summary":
-        lines.append(obj.get("summary", ""))
+        lines.append(md_safe(obj.get("summary", "")))
         lines.append("")
         if obj.get("bullets"):
             lines.append("## Takeaways")
-            lines += [f"- {b}" for b in obj["bullets"]]
+            lines += [f"- {md_safe(b)}" for b in obj["bullets"]]
             lines.append("")
         if obj.get("key_terms"):
             lines.append("## Key terms")
@@ -55,7 +72,7 @@ def markdown(output: str, obj: dict, doc_name: str = "") -> str:
         for section in obj.get("sections", []):
             lines.append(f"### {section.get('heading', '')}")
             lines.append("")
-            lines.append(section.get("body", ""))
+            lines.append(md_safe(section.get("body", "")))
             lines.append("")
 
     elif output == "slides":
@@ -81,6 +98,9 @@ def docx_bytes(output: str, obj: dict, doc_name: str = "") -> bytes:
     from docx.shared import Pt
 
     document = docx.Document()
+    # A4, because the project is Indian and the default is US Letter.
+    document.sections[0].page_width = docx.shared.Mm(210)
+    document.sections[0].page_height = docx.shared.Mm(297)
     document.add_heading(schemas.spec(output)["label"], level=0)
     if doc_name:
         subtitle = document.add_paragraph(f"From: {doc_name}")
@@ -98,7 +118,9 @@ def docx_bytes(output: str, obj: dict, doc_name: str = "") -> bytes:
         for number, q in enumerate(obj.get("questions", []), start=1):
             document.add_heading(f"Q{number}. {q.get('question', '')}", level=2)
             for index, option in enumerate(q.get("options", [])):
-                paragraph = document.add_paragraph(str(option), style="List Number")
+                # "A." rather than List Number: Word carries that list across
+                # questions, so the options ran 1 to 12 instead of A to D.
+                paragraph = document.add_paragraph(f"{chr(65 + index)}. {option}")
                 # An empty option produces a paragraph with no runs, so guard
                 # before reaching for runs[0].
                 if index == q.get("answer_index") and paragraph.runs:
@@ -148,6 +170,8 @@ def pptx_bytes(output: str, obj: dict, doc_name: str = "") -> bytes:
     from pptx.util import Pt
 
     presentation = Presentation()
+    presentation.slide_width = docx_emu(13.333)
+    presentation.slide_height = docx_emu(7.5)
 
     if output == "slides":
         slides = obj.get("slides", [])
@@ -199,7 +223,7 @@ def pptx_bytes(output: str, obj: dict, doc_name: str = "") -> bytes:
             for bullet in bullets[1:]:
                 frame.add_paragraph().text = str(bullet)
             for paragraph in frame.paragraphs:
-                paragraph.font.size = Pt(18)
+                paragraph.font.size = Pt(16)
 
         if slide.get("notes"):
             built.notes_slide.notes_text_frame.text = str(slide["notes"])
@@ -226,13 +250,18 @@ def _answer_note(question: dict) -> str:
 def csv_safe(value) -> str:
     """Prefix a cell a spreadsheet would run as a formula.
 
-    Excel executes a cell that starts with =, +, - or @, so text
-    that came from a document must never reach them bare.
+    Excel executes a cell that starts with =, +, - or @, so text that came from
+    a document must never reach them bare. A number is left alone: "-5" is a
+    negative number, not a formula, and quoting it corrupted every cost column.
     """
     text = "" if value is None else str(value)
-    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
-        text = "'" + text
-    return text
+    if text[:1] not in ("=", "+", "-", "@", "\t", "\r"):
+        return text
+    try:
+        float(text.replace(",", ""))
+        return text
+    except ValueError:
+        return "'" + text
 
 
 def csv_text(output: str, obj: dict) -> str:
@@ -320,6 +349,11 @@ def render(output: str, obj: dict, fmt: str, doc_name: str = "") -> tuple[bytes,
             "application/json",
         )
     raise ValueError(f"unknown format '{fmt}'. Use one of: md, docx, pptx, csv, json")
+
+
+def docx_emu(inches: float) -> int:
+    """Inches to EMU, for the slide size."""
+    return int(inches * 914400)
 
 
 def _split_sentences(text: str, limit: int = 5) -> list[str]:

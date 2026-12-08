@@ -152,7 +152,7 @@ def _object_for(output: str, numbers: list[str] | None = None) -> dict:
         "the second half of the year, mainly because two vendors were consolidated "
         "into one. The team reports the result honestly, including the parts that "
         "did not work, and it sets out what it would measure next. The document is "
-        "organised in three parts: what was tried, what happened, and what it "
+        "organised in sections: what was tried, what happened, and what it "
         "means. It closes by naming the two figures that matter more than the rest, "
         "cost per learner and the number of districts served, and by saying that "
         "both should be measured again next year before any wider rollout is "

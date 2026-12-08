@@ -141,14 +141,38 @@ def grounding_defects(draft, source: str, existing: list[str] | None = None) -> 
     return [defect_line(fresh)] if fresh else []
 
 
+# How many items each output should have, per depth. The writer is told the
+# same number, and a repair repeats it, so the two cannot disagree.
+ITEM_COUNTS = {
+    "quiz": {"short": 3, "standard": 5, "deep": 8},
+    "flashcards": {"short": 5, "standard": 8, "deep": 12},
+    "slides": {"short": 4, "standard": 6, "deep": 10},
+    "report": {"short": 3, "standard": 4, "deep": 6},
+}
+
+# The key that holds the items, for the messages below.
+ITEM_KEYS = {"quiz": "questions", "flashcards": "cards", "slides": "slides",
+             "report": "sections"}
+
+
+def expected_count(output: str, depth: str = "standard") -> int | None:
+    """How many items this output should have at this depth."""
+    depth = depth if depth in ("short", "standard", "deep") else "standard"
+    return ITEM_COUNTS.get(output, {}).get(depth)
+
+
 # The writer is asked for 120-180 words of summary, and a run once produced
 # 320 words of numeric dump that the critic still passed, so the range is
 # checked here rather than trusted.
 SUMMARY_WORDS = (80, 220)
 
 
-def length_defects(output: str, draft) -> list[str]:
-    """Deterministic shape complaints that do not need a model to see."""
+def length_defects(output: str, draft, depth: str = "standard") -> list[str]:
+    """Deterministic shape complaints that do not need a model to see.
+
+    A repair repeats the number the writer was given, and names the array, which
+    is the phrasing the model actually follows.
+    """
     if not isinstance(draft, dict):
         return []
 
@@ -166,11 +190,9 @@ def length_defects(output: str, draft) -> list[str]:
             high = 320
         if words > high:
             defects.append(
-                f"the summary is {words} words; cut it to at most {high}. It was "
-                "asked for 120-180 and anything over that is a dump rather than a "
-                "summary. If the source is a list, stop walking it item by item: "
-                "group the items by theme, say how many fall in each group, and "
-                "leave the item-level detail to the bullets"
+                f"the summary is {words} words; cut it to at most {high}. If the "
+                "source is a list, group the items by theme instead of walking it "
+                "item by item"
             )
         elif words and words < low:
             defects.append(f"the summary is {words} words, too short to be useful")
@@ -180,36 +202,16 @@ def length_defects(output: str, draft) -> list[str]:
                 f"there are {len(bullets)} bullets; ten is the limit even for a list"
             )
 
-    elif output == "quiz":
-        questions = draft.get("questions")
-        if isinstance(questions, list):
-            if len(questions) < 3:
+    else:
+        target = expected_count(output, depth)
+        key = ITEM_KEYS.get(output)
+        items = draft.get(key) if key else None
+        if target and isinstance(items, list):
+            found = len(items)
+            if found < target - 1 or found > target + 2:
                 defects.append(
-                    f"there is only {len(questions)} question; a quiz needs at "
-                    "least three, and five at standard depth"
+                    f'the "{key}" array has {found} objects; this output needs '
+                    f"exactly {target}. Reply with {target} objects in the {key} array."
                 )
-            elif len(questions) > 10:
-                defects.append(
-                    f"there are {len(questions)} questions; eight is the deep setting"
-                )
-
-    elif output == "slides":
-        slides = draft.get("slides")
-        if isinstance(slides, list) and len(slides) < 3:
-            defects.append(
-                f"there are only {len(slides)} slides; a deck needs a title slide "
-                "and at least two content slides"
-            )
-
-    elif output == "flashcards":
-        cards = draft.get("cards")
-        if isinstance(cards, list):
-            if len(cards) > 14:
-                defects.append(
-                    f"there are {len(cards)} cards; cut it to eight. Twelve is the "
-                    "deep setting and fourteen is the limit"
-                )
-            elif len(cards) < 4:
-                defects.append(f"there are only {len(cards)} cards; four is the minimum")
 
     return defects

@@ -204,16 +204,38 @@ three are short synthetic documents written for the harness. `evals/run_eval.py`
 summary output over the set and reports ROUGE-L F1 against the reference plus a
 faithfulness score from an LLM judge, using `prompts/judge.yaml`.
 
-The harness runs offline on the fake model as well, which is how it is tested in
-CI, but a score from the fake model says nothing about the real system: it does
-not read the document. Real numbers need a Sarvam key and a run of
-`python evals/run_eval.py`, and they will vary between runs because the writer
-is a sampling model. The reference summaries are working drafts written while
-building the harness, so they are a comparison point rather than a gold
-standard, and the ROUGE-L score should be read as "how close to the expected
-shape" rather than "how good".
+The harness also runs offline on the fake model, which is how it is checked
+before a real run, but a score from the fake model says nothing: it does not
+read the document.
 
-What the build did establish, and what can be checked without a key:
+### Measured on the full set
+
+One run of `python evals/run_eval.py` over all eleven documents, on 8 December
+2026, with `sarvam-105b` as the writer and the judge:
+
+| Measure | Mean |
+|---|---|
+| ROUGE-L precision | 0.230 |
+| ROUGE-L recall | 0.554 |
+| ROUGE-L F1 | 0.349 |
+| Faithfulness (judge, /5) | 4.55 |
+| Coverage (judge, /5) | 3.45 |
+| Concision (judge, /5) | 2.64 |
+| Cost | about ₹0.17 per document |
+
+The shape of that table is the honest result. Recall (0.55) is more than double
+precision (0.23) because the generated summaries carry more of the document
+than the reference does, and the judge agrees: faithfulness is high at 4.55,
+but concision is the weakest score at 2.64. The system is not inventing things;
+it is saying too much. That is the first thing to fix next, and the summary
+length rule in `pipeline/checks.py` is where it would start.
+
+Two caveats, both of which matter. The reference summaries are working drafts
+written while building the harness, so ROUGE-L here is "how close to the
+expected shape", not "how good the summary is". And the writer samples, so a
+second run of the same command will not produce the same table.
+
+What the build established, and what can be checked without a key:
 
 - 169 tests pass offline and lint is clean, on Python 3.11 and 3.12.
 - The pipeline produces a complete run on the fake model, including the repair

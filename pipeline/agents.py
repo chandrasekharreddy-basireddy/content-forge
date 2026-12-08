@@ -21,33 +21,26 @@ class AgentError(Exception):
 
 # What each output needs, beyond the shared rules in prompts/write.yaml.
 # This is the only place output-specific instruction text lives.
-# The exact number of items to ask for, per output and depth. The rules below
-# mention three ranges; a model reads that as "anything goes" and once returned
-# 95 flashcards for a request of eight. One number, stated once, is followed.
-ITEM_COUNTS = {
-    "quiz": {"short": 3, "standard": 5, "deep": 8},
-    "flashcards": {"short": 5, "standard": 8, "deep": 12},
-    "slides": {"short": 4, "standard": 6, "deep": 10},
-    "report": {"short": 3, "standard": 4, "deep": 6},
-}
-
-
 def target_line(output: str, depth: str) -> str:
-    """The one instruction that fixes the size of the output."""
+    """The one instruction that fixes the size of the output.
+
+    It names the array and the number of objects in it. "Produce exactly 8
+    cards" was ignored and the model returned one; a sentence that describes
+    the JSON is followed.
+    """
     depth = depth if depth in ("short", "standard", "deep") else "standard"
     if output == "summary":
         words = {"short": "90-120", "standard": "140-180", "deep": "180-240"}[depth]
-        bullets = {"short": "3-4", "standard": "5-7", "deep": "7-10"}[depth]
+        bullets = {"short": 3, "standard": 5, "deep": 7}[depth]
         return (
-            f"Produce exactly: one summary of {words} words, {bullets} bullets, "
-            "and 5 key terms. Count them before you reply."
+            f"This output needs a summary of {words} words, exactly {bullets} strings "
+            "in the bullets array, and exactly 5 in key_terms."
         )
-    count = ITEM_COUNTS.get(output, {}).get(depth)
+    count = checks.expected_count(output, depth)
     if count is None:
         return ""
-    noun = {"quiz": "questions", "flashcards": "cards", "slides": "slides",
-            "report": "sections"}[output]
-    return f"Produce exactly {count} {noun}. Count them before you reply."
+    key = checks.ITEM_KEYS[output]
+    return f"This output needs exactly {count} objects in the {key} array."
 
 
 OUTPUT_RULES: dict[str, str] = {
@@ -304,6 +297,7 @@ def critique(
     output: str,
     draft: dict,
     source: str,
+    depth: str = "standard",
     call: Call = llm.chat,
 ) -> tuple[dict, dict]:
     """Score a draft against its source. Returns (critique, usage)."""
@@ -331,7 +325,7 @@ def critique(
     # A number the source does not contain is checkable without judgement, so
     # check it here rather than trusting the critic's score.
     if config.GROUNDING_CHECK:
-        shape = checks.length_defects(output, draft)
+        shape = checks.length_defects(output, draft, depth)
         if shape:
             defects = shape + defects
             if score > 3:

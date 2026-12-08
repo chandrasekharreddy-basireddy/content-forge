@@ -218,25 +218,33 @@ def test_a_quiz_answer_index_is_not_treated_as_a_claim():
 
 
 def test_a_one_question_quiz_is_a_defect():
+    """The repair must repeat the number and name the array."""
     draft = {"questions": [{"question": "q", "options": ["a", "b", "c", "d"],
                             "answer_index": 0, "explanation": "e"}]}
-    assert any("at least three" in defect for defect in checks.length_defects("quiz", draft))
+    defects = checks.length_defects("quiz", draft)
+    assert any("exactly 5" in defect and "questions array" in defect for defect in defects)
 
 
 def test_twenty_flashcards_is_a_defect():
     draft = {"cards": [{"front": f"f{i}", "back": f"b{i}"} for i in range(20)]}
-    assert any("cut it to eight" in defect for defect in checks.length_defects("flashcards", draft))
+    assert any("exactly 8" in defect for defect in checks.length_defects("flashcards", draft))
 
 
 def test_a_one_slide_deck_is_a_length_defect():
     draft = {"slides": [{"title": "Only", "bullets": ["one"], "notes": "n"}]}
     defects = checks.length_defects("slides", draft)
-    assert any("only 1 slides" in defect for defect in defects)
+    assert any("exactly 6" in defect and "slides array" in defect for defect in defects)
 
 
-def test_a_three_slide_deck_passes_the_length_check():
-    draft = {"slides": [{"title": t, "bullets": ["one"], "notes": "n"} for t in "abc"]}
+def test_a_deck_close_to_the_target_passes():
+    draft = {"slides": [{"title": t, "bullets": ["one"], "notes": "n"} for t in "abcdef"]}
     assert checks.length_defects("slides", draft) == []
+
+
+def test_the_count_follows_the_depth():
+    few = {"cards": [{"front": f"f{i}", "back": f"b{i}"} for i in range(5)]}
+    assert checks.length_defects("flashcards", few, "short") == []
+    assert checks.length_defects("flashcards", few, "deep")
 
 
 def test_a_comma_separated_list_of_references_is_not_one_number():

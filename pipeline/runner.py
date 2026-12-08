@@ -294,7 +294,9 @@ def _produce(output: str, context: str, evidence: str, depth: str, call, record,
         else:
             step_started = time.perf_counter()
             try:
-                verdict, usage = agents.critique(output, draft, evidence, call=call)
+                verdict, usage = agents.critique(
+                    output, draft, evidence, depth=depth, call=call
+                )
                 defects = verdict["defects"]
                 score = verdict["score"]
                 record(

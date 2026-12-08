@@ -20,8 +20,10 @@ OUTPUT_SPECS: dict[str, dict] = {
                 "type": "object",
                 "properties": {
                     "summary": {"type": "string"},
-                    "bullets": {"type": "array", "items": {"type": "string"}},
-                    "key_terms": {"type": "array", "items": {"type": "string"}},
+                    "bullets": {"type": "array", "items": {"type": "string"},
+                                "minItems": 3, "maxItems": 10},
+                    "key_terms": {"type": "array", "items": {"type": "string"},
+                                  "minItems": 3, "maxItems": 8},
                 },
                 "required": ["summary", "bullets", "key_terms"],
                 "additionalProperties": False,
@@ -40,6 +42,8 @@ OUTPUT_SPECS: dict[str, dict] = {
                 "properties": {
                     "questions": {
                         "type": "array",
+                        "minItems": 3,
+                        "maxItems": 10,
                         "items": {
                             "type": "object",
                             "properties": {
@@ -78,6 +82,8 @@ OUTPUT_SPECS: dict[str, dict] = {
                 "properties": {
                     "cards": {
                         "type": "array",
+                        "minItems": 4,
+                        "maxItems": 14,
                         "items": {
                             "type": "object",
                             "properties": {
@@ -107,6 +113,8 @@ OUTPUT_SPECS: dict[str, dict] = {
                     "title": {"type": "string"},
                     "sections": {
                         "type": "array",
+                        "minItems": 3,
+                        "maxItems": 6,
                         "items": {
                             "type": "object",
                             "properties": {
@@ -135,6 +143,8 @@ OUTPUT_SPECS: dict[str, dict] = {
                 "properties": {
                     "slides": {
                         "type": "array",
+                        "minItems": 4,
+                        "maxItems": 10,
                         "items": {
                             "type": "object",
                             "properties": {

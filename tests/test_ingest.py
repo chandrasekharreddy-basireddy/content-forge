@@ -112,3 +112,20 @@ def test_the_same_name_with_different_bytes_is_a_different_document():
     second = ingest.document_key("notes.txt", b"version two")
     assert first != second
     assert first == ingest.document_key("notes.txt", b"version one")
+
+
+def test_a_scanned_pdf_says_what_it_found():
+    """A scan has no text layer; the message should say so and name the page count."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=300, height=300)
+    page.insert_text((20, 20), "")  # a page with no text layer
+    buffer = doc.tobytes()
+
+    with pytest.raises(ingest.IngestError) as error:
+        ingest.read_document("scan.pdf", buffer)
+
+    message = str(error.value)
+    assert "1 page(s)" in message
+    assert "OCR" in message

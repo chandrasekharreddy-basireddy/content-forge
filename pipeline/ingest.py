@@ -85,7 +85,19 @@ def _read_pdf(data: bytes) -> str:
                 page_text = ""
             if page_text.strip():
                 pages.append(page_text.strip())
-        return "\n\n".join(pages)
+
+        text = "\n\n".join(pages)
+        if len(text.strip()) < 200:
+            # Say what was found, not just that something failed: a scan and a
+            # broken file need different fixes, and a scan needs OCR.
+            raise IngestError(
+                f"This PDF has {len(reader.pages)} page(s) but only "
+                f"{len(text.strip())} characters of text. It is almost certainly a "
+                "scan or a picture of each page, so there is nothing to read. Upload "
+                "a PDF exported from the original document, or run this one through "
+                "OCR first (for example ocrmypdf) and upload the result."
+            )
+        return text
     except IngestError:
         raise
     except Exception as exc:  # pypdf raises a family of errors, none of them ours

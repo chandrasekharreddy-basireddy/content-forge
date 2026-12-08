@@ -97,6 +97,15 @@ facts, so the five outputs agree with each other.
 validator in `pipeline/schemas.py`, because the API guarantee only covers the
 API. A quiz with three options is caught in code before anyone reads it.
 
+**The outputs are views, not text.** A quiz that arrives as a list of questions
+is a document; the app renders it as something you answer, with each option
+marked as soon as it is picked and a score at the end. Flashcards flip, and the
+slide outline pages through with arrow keys and speaker notes on demand. Each is
+one self-contained HTML block built in `pipeline/widgets.py` — no external CSS,
+no library, no network — with the model's text escaped and written into the page
+as data, never as markup. The plain list stays underneath in an expander, so a
+blocked iframe never hides the content.
+
 **Failures are local.** Each output is produced and judged on its own. A failed
 quiz marks the run "partial" and leaves the summary intact, rather than
 returning an error page for the whole run.
@@ -165,6 +174,7 @@ defect naming it, whatever the model decided.
 | Sign up, log in, log out, per-user history | `pipeline/auth.py`, `app.py` |
 | Admin view: usage by output type, cost, accounts | `pipeline/store.py`, `app.py` |
 | Daily run limit per account | `pipeline/store.py`, `app.py` |
+| Interactive quiz, flip-card deck and slide viewer | `pipeline/widgets.py`, `app.py` |
 | Upload and text extraction for PDF, DOCX, TXT, MD | `pipeline/ingest.py`, `app.py` |
 | Five content outputs plus translation | `pipeline/agents.py`, `prompts/write.yaml` |
 | Critic loop with named defects and at most two repairs | `pipeline/runner.py` |

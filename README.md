@@ -24,10 +24,10 @@ outputs plus an optional translation:
 | Output | What you get |
 |---|---|
 | Summary | 120-180 words of prose, four to seven takeaways and key terms |
-| Quiz | Multiple-choice questions, four options each, with explanations |
-| Flashcards | Question/answer cards |
+| Quiz | An interactive quiz: pick an option, get marked, see your score |
+| Flashcards | A flip-card deck you click through, with arrow keys |
 | Report | A titled document with headed sections |
-| Slide outline | Slides with bullets and speaker notes |
+| Slide outline | A deck you page through, with speaker notes on demand |
 | Translation | The summary in Hindi, Tamil, Telugu or another supported language |
 
 Downloads differ by output: the summary as Markdown, Word or JSON; the quiz,
@@ -172,6 +172,7 @@ pipeline/
   checks.py            number grounding and length checks, no model needed
   runner.py            the workflow: chunk -> facts -> plan -> write -> critique
   exports.py           Markdown, Word, PowerPoint, CSV and JSON exports
+  widgets.py           the interactive quiz, flashcard and slide views
   store.py             SQLite run log, per-user history, admin queries
   auth.py              accounts, password hashing, the admin flag
 prompts/               five YAML prompts

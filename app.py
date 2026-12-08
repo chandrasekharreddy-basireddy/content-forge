@@ -10,8 +10,9 @@ import json
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
-from pipeline import auth, config, exports, ingest, runner, schemas, store
+from pipeline import auth, config, exports, ingest, runner, schemas, store, widgets
 
 st.set_page_config(page_title="Content Forge", page_icon="📄", layout="wide")
 
@@ -221,6 +222,10 @@ def build_tab(user: dict) -> None:
 
     if uploaded is None:
         st.info("Upload a PDF, DOCX, TXT or MD file to begin.", icon="📄")
+        # A refresh empties the uploader but not the session, so keep the last
+        # result on screen instead of making the user upload again to see it.
+        if st.session_state.get("last_run"):
+            show_result(st.session_state["last_run"], st.session_state.get("last_doc", ""))
         return
 
     if config.RUNS_PER_DAY and not user["is_admin"]:
@@ -376,42 +381,30 @@ def show_result(result: dict, doc_name: str, prefix: str = "") -> None:
         )
 
 
-PREVIEW_LIMITS = {"quiz": 5, "flashcards": 8, "slides": 6}
+def show_html(markup: str, height: int) -> None:
+    """Render a self-contained HTML block.
 
-
-def _note_shown(kind: str, shown: int, total: int) -> None:
-    if total > shown:
-        st.caption(f"Showing the first {shown} of {total} {kind}. The download has all of them.")
+    components.html keeps it in a sandboxed iframe, which is the right place for
+    text a model wrote. It is deprecated in favour of st.iframe, so fall back if
+    a future Streamlit removes it.
+    """
+    try:
+        components.html(markup, height=height)
+    except AttributeError:  # pragma: no cover - only on a future Streamlit
+        st.iframe(markup, height=height)
 
 
 def preview(name: str, obj: dict) -> None:
+    """The output as the reader should meet it.
+
+    Quiz, flashcards and slides get an interactive view; the plain list stays
+    underneath in an expander, so a blocked iframe never hides the content.
+    """
     if name == "summary":
         st.write(obj.get("summary", ""))
         for bullet in obj.get("bullets", [])[:7]:
             st.markdown(f"- {bullet}")
         st.caption("Key terms: " + ", ".join(obj.get("key_terms", [])[:8]))
-
-    elif name == "quiz":
-        questions = obj.get("questions", [])
-        _note_shown("questions", min(len(questions), PREVIEW_LIMITS["quiz"]), len(questions))
-        for number, question in enumerate(questions[: PREVIEW_LIMITS["quiz"]], start=1):
-            st.markdown(f"**Q{number}. {question.get('question', '')}**")
-            for index, option in enumerate(question.get("options", [])):
-                if index == question.get("answer_index"):
-                    st.markdown(f"- **{option}** ✅")
-                else:
-                    st.markdown(f"- {option}")
-            st.caption(question.get("explanation", ""))
-            st.write("")
-
-    elif name == "flashcards":
-        cards = obj.get("cards", [])
-        _note_shown("cards", min(len(cards), PREVIEW_LIMITS["flashcards"]), len(cards))
-        columns = st.columns(2)
-        for index, card in enumerate(cards[: PREVIEW_LIMITS["flashcards"]]):
-            with columns[index % 2]:
-                st.markdown(f"**{card.get('front', '')}**")
-                st.caption(card.get("back", ""))
 
     elif name == "report":
         st.subheader(obj.get("title", ""))
@@ -419,15 +412,52 @@ def preview(name: str, obj: dict) -> None:
             st.markdown(f"#### {section.get('heading', '')}")
             st.write(section.get("body", ""))
 
+    elif name == "quiz":
+        questions = obj.get("questions", [])
+        if questions:
+            show_html(widgets.quiz_html(questions), 520)
+        with st.expander("Show as a plain list"):
+            plain_quiz(questions)
+
+    elif name == "flashcards":
+        cards = obj.get("cards", [])
+        if cards:
+            show_html(widgets.flashcards_html(cards), 430)
+        with st.expander("Show as a plain list"):
+            plain_flashcards(cards)
+
     elif name == "slides":
         slides = obj.get("slides", [])
-        _note_shown("slides", min(len(slides), PREVIEW_LIMITS["slides"]), len(slides))
-        for number, slide in enumerate(slides[: PREVIEW_LIMITS["slides"]], start=1):
-            st.markdown(f"**{number}. {slide.get('title', '')}**")
-            for bullet in slide.get("bullets", []):
-                st.markdown(f"- {bullet}")
-            if slide.get("notes"):
-                st.caption(f"Notes: {slide['notes']}")
+        if slides:
+            show_html(widgets.slides_html(slides), 470)
+        with st.expander("Show as a plain list"):
+            plain_slides(slides)
+
+
+def plain_quiz(questions: list[dict]) -> None:
+    for number, question in enumerate(questions, start=1):
+        st.markdown(f"**Q{number}. {question.get('question', '')}**")
+        for index, option in enumerate(question.get("options", [])):
+            if index == question.get("answer_index"):
+                st.markdown(f"- **{option}**")
+            else:
+                st.markdown(f"- {option}")
+        st.caption(question.get("explanation", ""))
+
+
+def plain_flashcards(cards: list[dict]) -> None:
+    for card in cards:
+        st.markdown(f"**{card.get('front', '')}**")
+        st.caption(card.get("back", ""))
+
+
+def plain_slides(slides: list[dict]) -> None:
+    for number, slide in enumerate(slides, start=1):
+        st.markdown(f"**{number}. {slide.get('title', '')}**")
+        for bullet in slide.get("bullets", []):
+            st.markdown(f"- {bullet}")
+        if slide.get("notes"):
+            st.caption(f"Notes: {slide['notes']}")
 
 
 def downloads(name: str, obj: dict, doc_name: str, prefix: str = "") -> None:

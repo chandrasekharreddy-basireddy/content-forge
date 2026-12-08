@@ -8,6 +8,8 @@ the API: a cached reply, a fake model in a test, or a failed repair can arrive
 without a key, and the export step would then fail on a missing field.
 """
 
+import re
+
 OUTPUT_SPECS: dict[str, dict] = {
     "summary": {
         "label": "Summary",
@@ -212,8 +214,8 @@ def validate(name: str, obj) -> tuple[bool, list[str]]:
     if name == "summary":
         problems += _check_list(obj, "bullets", minimum=1)
         problems += _check_list(obj, "key_terms", minimum=1)
-        if not str(obj.get("summary", "")).strip():
-            problems.append("summary is empty")
+        if not has_content(obj.get("summary", "")):
+            problems.append("the summary has no words in it")
 
     elif name == "quiz":
         questions = obj.get("questions")
@@ -294,6 +296,10 @@ def usable(name: str, obj) -> bool:
         return False
     if any(key not in obj for key in spec(name)["required"]):
         return False
+    # A draft of "..." is the right shape and no content. It used to ship as a
+    # flagged output and fill the page with dots.
+    if not has_content(_strings_of(obj)):
+        return False
 
     if name == "summary":
         return (
@@ -322,6 +328,27 @@ def usable(name: str, obj) -> bool:
     return True
 
 
+CONTENT = re.compile(r"[^\W_]", re.UNICODE)
+
+
+def _strings_of(value) -> str:
+    """Every string inside a draft, joined, for the content check."""
+    if isinstance(value, dict):
+        return " ".join(_strings_of(item) for item in value.values())
+    if isinstance(value, list):
+        return " ".join(_strings_of(item) for item in value)
+    return value if isinstance(value, str) else ""
+
+
+def has_content(value) -> bool:
+    """True when a string carries a letter or a digit, not just punctuation.
+
+    A field holding "..." passed every emptiness test, so a draft of nothing but
+    dots shipped with a 3/5 and an empty page.
+    """
+    return bool(CONTENT.search(str(value)))
+
+
 def _check_list(obj: dict, key: str, minimum: int, where: str = "") -> list[str]:
     """Shared check: a list of non-empty strings with at least "minimum" items."""
     prefix = f"{where}." if where else ""
@@ -330,6 +357,6 @@ def _check_list(obj: dict, key: str, minimum: int, where: str = "") -> list[str]
         return [f"{prefix}{key} must be a list"]
     if len(value) < minimum:
         return [f"{prefix}{key} needs at least {minimum} items, got {len(value)}"]
-    if any(not str(item).strip() for item in value):
-        return [f"{prefix}{key} contains an empty item"]
+    if any(not has_content(item) for item in value):
+        return [f"{prefix}{key} contains an item with no words in it"]
     return []

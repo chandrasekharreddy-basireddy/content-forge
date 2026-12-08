@@ -109,7 +109,9 @@ SOURCE_LIMIT = 12_000
 # unfinished JSON and reported "the draft only contains one question". It then
 # failed a valid quiz for two repair rounds. 24,000 characters is still nothing
 # against a 128k-token context.
-DRAFT_LIMIT = 24_000
+# How much of a rejected draft goes back into the repair prompt. Sending
+# 24,000 characters plus the source is what made a model answer "...".
+DRAFT_LIMIT = 4_000
 
 # The plan is not a user-facing output, so its schema lives here rather than
 # in schemas.py.

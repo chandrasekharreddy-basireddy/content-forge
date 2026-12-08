@@ -285,10 +285,15 @@ def length_defects(output: str, draft, depth: str = "standard") -> list[str]:
         items = draft.get(key) if key else None
         if target and isinstance(items, list):
             found = len(items)
-            if found < target - 1 or found > target + 2:
+            # The message states the range the check enforces. It used to say
+            # "exactly 6" while accepting 5 to 8, so a model that produced four
+            # good sections was told to produce six and the repair cost a call.
+            low, high = max(3, target - 2), target + 2
+            if found < low or found > high:
                 defects.append(
                     f'the "{key}" array has {found} objects; this output needs '
-                    f"exactly {target}. Reply with {target} objects in the {key} array."
+                    f"between {low} and {high}. Reply with {target} objects in the "
+                    f"{key} array."
                 )
 
     return defects

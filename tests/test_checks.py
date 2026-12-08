@@ -224,18 +224,18 @@ def test_a_one_question_quiz_is_a_defect():
     draft = {"questions": [{"question": "q", "options": ["a", "b", "c", "d"],
                             "answer_index": 0, "explanation": "e"}]}
     defects = checks.length_defects("quiz", draft)
-    assert any("exactly 5" in defect and "questions array" in defect for defect in defects)
+    assert any("between 3 and 7" in defect and "questions array" in defect for defect in defects)
 
 
 def test_twenty_flashcards_is_a_defect():
     draft = {"cards": [{"front": f"f{i}", "back": f"b{i}"} for i in range(20)]}
-    assert any("exactly 8" in defect for defect in checks.length_defects("flashcards", draft))
+    assert any("between 6 and 10" in defect for defect in checks.length_defects("flashcards", draft))
 
 
 def test_a_one_slide_deck_is_a_length_defect():
     draft = {"slides": [{"title": "Only", "bullets": ["one"], "notes": "n"}]}
     defects = checks.length_defects("slides", draft)
-    assert any("exactly 6" in defect and "slides array" in defect for defect in defects)
+    assert any("between 4 and 8" in defect and "slides array" in defect for defect in defects)
 
 
 def test_a_deck_close_to_the_target_passes():

@@ -131,3 +131,12 @@ def test_a_slide_with_no_bullets_is_a_problem():
     ok, problems = schemas.validate("slides", slides)
     assert not ok
     assert "at least 1" in " ".join(problems)
+
+
+def test_a_draft_of_dots_is_not_a_summary():
+    """A field of "..." passed every emptiness test and shipped as dots."""
+    payload = {"summary": "...", "bullets": ["...", "..."], "key_terms": ["..."]}
+    ok, problems = schemas.validate("summary", payload)
+    assert not ok
+    assert any("no words" in problem for problem in problems)
+    assert schemas.usable("summary", payload) is False

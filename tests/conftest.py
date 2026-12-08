@@ -41,6 +41,9 @@ def pin_config(monkeypatch):
         # The fake model writes numbers the fixture text does not contain, so
         # the grounding check is pinned off here and tested on its own.
         "GROUNDING_CHECK": False,
+        "DB_PATH": Path(__file__).resolve().parent.parent / "data" / "test.db",
+        "OUTPUT_DIR": Path(__file__).resolve().parent.parent / "outputs",
+        "TZ_OFFSET_MINUTES": 330,
     }.items():
         monkeypatch.setattr(config, name, value)
 

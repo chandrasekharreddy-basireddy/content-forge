@@ -26,9 +26,9 @@ what to produce, a writer drafts each output as JSON, and a critic scores every
 draft against the source and sends weak ones back for repair. A separate check
 written in code looks up every number in the draft and caps the score when one
 cannot be found in the source, because that is the failure a language model
-cannot reliably catch in itself. The application is a Streamlit app that runs
-entirely on the user's own Sarvam API key, and it can be deployed on Streamlit
-Community Cloud without any other service.
+cannot reliably catch in itself. The application is a Streamlit app with its own accounts, per-user history and
+an admin view. It runs on one Sarvam API key set in the app's configuration, and
+it can be deployed on Streamlit Community Cloud without any other service.
 
 ## 1. Problem and objective
 
@@ -58,7 +58,8 @@ run.
 
 Out of scope: OCR for scanned PDFs, password reset by email, a paid billing model,
 and training or fine-tuning any model. The app uses a hosted model through its
-API and does not store user documents anywhere except the local SQLite log.
+API. It does not keep the uploaded document: the local SQLite log stores the
+file name, the generated outputs and the run trace.
 
 ## 3. Design and workflow
 
@@ -80,10 +81,9 @@ upload -> text -> chunks -> facts -> plan -> write -> critique -> repair -> expo
 | Check | `pipeline/checks.py` | Numbers and lengths, in code, with no model involved |
 | Export | `pipeline/exports.py` | Markdown, Word, PowerPoint, CSV, JSON |
 
-The workflow is about a hundred lines in `pipeline/runner.py`: one `for` loop
-over the outputs and one `while` loop for repairs. There is no orchestration
-framework. A graph library would have been defensible, but plain functions can
-be read and explained line by line.
+The workflow is `run()` in `pipeline/runner.py`: one `for` loop over the
+outputs and one `while` loop for repairs. There is no orchestration framework,
+so the control flow can be followed line by line.
 
 Three decisions shaped the rest of the code:
 
@@ -114,12 +114,12 @@ they can be edited and compared on their own.
 | `critique.yaml` | critic | Scores a draft and names its defects |
 | `judge.yaml` | evaluation | Scores a summary against a reference, used only by `evals/` |
 
-Four things in the prompts are worth pointing out.
+Four choices in the prompts matter more than the wording.
 
 **The rubric is ordered.** The critic works through four steps and stops at the
 first that applies: an invented number scores 2, a misread fact 3, a broken
-shape 3, padding 4, and only a clean draft gets 5. An unordered rubric produced
-scores that were hard to justify.
+shape 3, padding 4, and only a clean draft gets 5. Scoring in a fixed order means two
+reviewers reach the same score from the same defect list.
 
 **Defects are structured.** The critic returns `{quote, problem}` objects rather
 than free text. A bare string list invited entries like "this is correct", which
@@ -138,7 +138,7 @@ defect naming it, whatever the model decided.
 
 | Layer | Technology | Why |
 |---|---|---|
-| Language | Python 3.11+ | readable, and the SDKs are mature |
+| Language | Python 3.11+ | readable, and every library it needs is mature |
 | Model | Sarvam AI, chat completions V2 | Indian-language support, OpenAI-compatible JSON Schema output |
 | Translation | Sarvam `/translate` with `mayura:v1` | purpose-built for Indic languages; cheaper than prompting |
 | Structured output | JSON Schema via `response_format` | guarantees the shape, not just valid JSON |
@@ -148,7 +148,7 @@ defect naming it, whatever the model decided.
 | Storage | SQLite, optional Supabase mirror | works offline; syncs when configured |
 | Accounts | SQLite + PBKDF2-SHA256 | no external auth service needed for a course project |
 | Exports | python-docx, python-pptx, csv, json | real files, not text dumps |
-| Testing | pytest, 131 offline tests | no network, no API key needed |
+| Testing | pytest, 154 offline tests | no network, no API key needed |
 | CI | GitHub Actions | lint and tests on Python 3.11 and 3.12 |
 
 ## 6. Implemented features
@@ -192,8 +192,8 @@ a small JSON column written at save time.
 ## 8. Evaluation
 
 `evals/` holds eleven test documents, each with a reference summary. Eight are
-Wikipedia articles (CC BY-SA 4.0) trimmed to about 1,300 words, and three are
-short synthetic documents written for the harness. `evals/run_eval.py` runs the
+Wikipedia articles (CC BY-SA 4.0) trimmed to between 950 and 1,400 words, and
+three are short synthetic documents written for the harness. `evals/run_eval.py` runs the
 summary output over the set and reports ROUGE-L F1 against the reference plus a
 faithfulness score from an LLM judge, using `prompts/judge.yaml`.
 
@@ -212,20 +212,20 @@ What the build did establish, and what can be checked without a key:
 - The pipeline produces a complete run on the fake model, including the repair
   loop, the trace and the exports.
 - The number check rejects a draft that contains a figure the source does not
-  contain, and the length check rejects a 320-word summary.
+  contain, and the length check rejects a summary over 220 words, or over 320
+  when the source is a list.
 
 ## 9. Implementation notes
 
-About 3,000 lines of Python across eleven pipeline modules plus the app, 131
-tests, and CI on two Python versions. Two files are worth reading first: `pipeline/runner.py` for the
+About 3,700 lines of Python: eleven pipeline modules, the Streamlit app and a
+terminal runner, plus 154 tests and CI on two Python versions. Two files are worth reading first: `pipeline/runner.py` for the
 workflow and `pipeline/llm.py` for the only place that talks to the provider.
 
 Cost is computed per call from the token counts the API returns and the rates in
 the environment (`RATE_IN_PER_M`, `RATE_OUT_PER_M`, rupees per million tokens).
-The app shows the cost of every run and totals it in the history tab, which made
-it obvious during development that the repair loop, not the writing, is where
-most of the money goes: a draft that needs two repairs costs three times as much
-as one that passes first time.
+The app shows the cost of every run and totals it in the History tab. A draft
+that needs two repairs costs about three times as much as one that passes first
+time, because it is written three times.
 
 ## 10. Limitations and future work
 
@@ -246,7 +246,7 @@ as one that passes first time.
   to a managed auth service; the Supabase mirror exists for the run log only.
 
 Future work, in the order it would be worth doing: response caching, a second
-model as critic, a proper multi-lingual evaluation set, and a per-user quota so
+model as critic, a proper multilingual evaluation set, and a per-user quota so
 the app can be shared without sharing one API key.
 
 ## 11. Running the project
@@ -257,8 +257,9 @@ cp .env.example .env            # paste SARVAM_API_KEY into .env
 streamlit run app.py
 ```
 
-Deployment on Streamlit Community Cloud is described in `README.md` section 5:
-point the app at `app.py` and paste the same key into the app's secrets. Tests
+Deployment on Streamlit Community Cloud is described in `README.md` section 6:
+point the app at `app.py`, pick Python 3.11 or newer, and paste `SARVAM_API_KEY`
+(and optionally `ADMIN_EMAIL` and `ADMIN_PASSWORD`) into the app's secrets. Tests
 run with `pytest -q` after `pip install -r requirements-dev.txt`, and need no
 key.
 

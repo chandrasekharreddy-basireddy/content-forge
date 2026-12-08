@@ -75,14 +75,14 @@ def test_a_corrupt_hash_fails_closed():
 def test_no_admin_exists_without_settings(temp_db, monkeypatch):
     monkeypatch.setattr(config, "ADMIN_EMAIL", "")
     monkeypatch.setattr(config, "ADMIN_PASSWORD", "")
-    assert auth.ensure_admin(db_path=temp_db) is False
+    assert auth.ensure_admin(db_path=temp_db) == ""
     assert auth.list_users(db_path=temp_db) == []
 
 
 def test_ensure_admin_creates_the_account(temp_db, monkeypatch):
     monkeypatch.setattr(config, "ADMIN_EMAIL", "admin@example.com")
     monkeypatch.setattr(config, "ADMIN_PASSWORD", "adminpass123")
-    assert auth.ensure_admin(db_path=temp_db) is True
+    assert auth.ensure_admin(db_path=temp_db) == ""
 
     admin = auth.authenticate("admin@example.com", "adminpass123", db_path=temp_db)
     assert admin is not None
@@ -99,6 +99,36 @@ def test_ensure_admin_follows_a_changed_password(temp_db, monkeypatch):
 
     assert auth.authenticate("admin@example.com", "adminpass123", db_path=temp_db) is None
     assert auth.authenticate("admin@example.com", "newpassword1", db_path=temp_db) is not None
+
+
+def test_a_weak_admin_password_is_refused(temp_db, monkeypatch):
+    """A one-character ADMIN_PASSWORD must not become a working admin login."""
+    monkeypatch.setattr(config, "ADMIN_EMAIL", "admin@example.com")
+    monkeypatch.setattr(config, "ADMIN_PASSWORD", "x")
+    message = auth.ensure_admin(db_path=temp_db)
+    assert "at least 8" in message
+    assert auth.authenticate("admin@example.com", "x", db_path=temp_db) is None
+
+
+def test_a_changed_admin_email_demotes_the_old_one(temp_db, monkeypatch):
+    monkeypatch.setattr(config, "ADMIN_EMAIL", "first@example.com")
+    monkeypatch.setattr(config, "ADMIN_PASSWORD", "adminpass123")
+    auth.ensure_admin(db_path=temp_db)
+
+    monkeypatch.setattr(config, "ADMIN_EMAIL", "second@example.com")
+    auth.ensure_admin(db_path=temp_db)
+
+    first = auth.authenticate("first@example.com", "adminpass123", db_path=temp_db)
+    second = auth.authenticate("second@example.com", "adminpass123", db_path=temp_db)
+    assert first["is_admin"] is False
+    assert second["is_admin"] is True
+
+
+def test_nobody_can_sign_up_with_the_admin_address(temp_db, monkeypatch):
+    monkeypatch.setattr(config, "ADMIN_EMAIL", "admin@example.com")
+    user, error = auth.create_user("admin@example.com", "userpass123", db_path=temp_db)
+    assert user is None
+    assert "reserved" in error
 
 
 def test_ensure_admin_does_not_make_a_second_account(temp_db, monkeypatch):

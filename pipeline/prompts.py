@@ -1,17 +1,10 @@
 """Loading and filling the YAML prompts in prompts/.
 
-Keeping prompts in YAML rather than in Python strings has one purpose: you can
-read, diff and rewrite them without touching code, and the prompt text is the
-thing you are actually being marked on.
+Prompts live in YAML so they can be edited and diffed without touching code.
 
-Two rules this file enforces:
-
-1. A prompt file is loaded with yaml.safe_load, and the prompt body must be a
-   literal block (|) or quoted. A bare line starting with "{" is a YAML flow
-   mapping and will fail to parse.
-2. Prompt files have their own "id" field. Never pass a value called "id" or
-   "name" into render() expecting it to land in the text by accident - the
-   template slot is {doc_name}, and anything else is an error, loudly.
+A prompt body must be a literal block (|) or quoted: a bare line starting with
+"{" is a YAML flow mapping and fails to parse. render() raises when a prompt
+uses a slot that has no value; extra values are ignored.
 """
 
 from functools import cache

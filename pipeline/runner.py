@@ -90,10 +90,8 @@ def run(
         try:
             result, usage = agents.extract(chunk, index, len(groups), call=call)
 
-            # An empty fact set is not a document with nothing in it, it is the
-            # extractor giving up: the same document has produced 20 facts on one
-            # run and none on the next. Ask once more before accepting it, and
-            # say so in the trace - everything downstream is weaker without facts.
+            # An empty fact set usually means the extractor gave up, not that
+            # the document is empty. Try once more before accepting it.
             if not result["facts"]:
                 retry_started = time.perf_counter()
                 retry, retry_usage = agents.extract(chunk, index, len(groups), call=call)

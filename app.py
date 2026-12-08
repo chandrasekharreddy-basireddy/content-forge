@@ -36,16 +36,41 @@ def read_upload(name: str, data: bytes) -> str:
     return ingest.read_document(name, data)
 
 
+MAX_LOGIN_ATTEMPTS = 5
+
+
 def main() -> None:
     if "user" not in st.session_state:
         st.session_state["user"] = None
-        # One admin account comes from the settings, if they are set.
-        auth.ensure_admin()
+        st.session_state["nonce"] = 0
+        # One admin account comes from the settings, if they are set. The
+        # message is shown on the login screen, not swallowed.
+        st.session_state["admin_error"] = auth.ensure_admin()
 
-    if st.session_state["user"] is None:
+    user = current_user()
+    if user is None:
         auth_screen()
     else:
-        app_screen()
+        app_screen(user)
+
+
+def current_user() -> dict | None:
+    """The account as it is in the database right now.
+
+    Re-reading it means a deleted account, or one that is no longer an admin,
+    loses access on the next interaction instead of at the next log out.
+    """
+    session_user = st.session_state.get("user")
+    if not session_user:
+        return None
+
+    fresh = auth.get_user(session_user["id"])
+    if fresh is None:
+        log_out()
+        return None
+
+    st.session_state["user"] = fresh
+    return fresh
 
 
 # --- accounts ---------------------------------------------------------------
@@ -54,6 +79,9 @@ def main() -> None:
 def auth_screen() -> None:
     st.title("Content Forge")
     st.caption("Turn one document into a summary, a quiz, flashcards, a report or slides.")
+
+    if st.session_state.get("admin_error"):
+        st.error(st.session_state["admin_error"])
 
     login_tab, signup_tab = st.tabs(["Log in", "Create account"])
 
@@ -65,6 +93,10 @@ def auth_screen() -> None:
 
 
 def login_form() -> None:
+    if st.session_state.get("login_attempts", 0) >= MAX_LOGIN_ATTEMPTS:
+        st.error("Too many failed attempts. Reload the page to try again.")
+        return
+
     with st.form("login"):
         email = st.text_input("Email")
         password = st.text_input("Password", type="password")
@@ -75,9 +107,11 @@ def login_form() -> None:
 
     user = auth.authenticate(email, password)
     if user is None:
+        st.session_state["login_attempts"] = st.session_state.get("login_attempts", 0) + 1
         st.error("Wrong email or password.")
         return
 
+    st.session_state["login_attempts"] = 0
     st.session_state["user"] = user
     st.rerun()
 
@@ -107,16 +141,18 @@ def signup_form() -> None:
 
 
 def log_out() -> None:
-    for key in ("user", "last_run", "last_doc"):
-        st.session_state.pop(key, None)
+    """Forget the account and everything cached for it."""
+    nonce = st.session_state.get("nonce", 0) + 1
+    read_upload.clear()  # the parsed text of the previous user's document
+    st.session_state.clear()
+    st.session_state["user"] = None
+    st.session_state["nonce"] = nonce  # a new uploader widget, so no file survives
 
 
 # --- signed in --------------------------------------------------------------
 
 
-def app_screen() -> None:
-    user = st.session_state["user"]
-
+def app_screen(user: dict) -> None:
     with st.sidebar:
         st.markdown(f"**{user['name'] or user['email']}**")
         st.caption(user["email"] + (" - admin" if user["is_admin"] else ""))
@@ -154,6 +190,7 @@ def build_tab(user: dict) -> None:
             type=["pdf", "docx", "txt", "md"],
             help=f"Up to {config.MAX_UPLOAD_BYTES // (1024 * 1024)} MB. "
             "Scanned PDFs need OCR first.",
+            key=f"upload-{st.session_state.get('nonce', 0)}",
         )
 
     with right:
@@ -366,7 +403,10 @@ def history_tab(user: dict) -> None:
     a, b, c, d = st.columns(4)
     a.metric("Your runs", summary["runs"])
     b.metric("Outputs produced", summary["outputs"])
-    c.metric("Average score", f"{summary['avg_score']} / 5")
+    if summary.get("scored"):
+        c.metric("Average score", f"{summary['avg_score']} / 5")
+    else:
+        c.metric("Average score", "-")
     d.metric("Total cost", f"₹{summary['cost_inr']:.4f}")
 
     st.dataframe(runs)
@@ -383,6 +423,10 @@ def history_tab(user: dict) -> None:
 
 
 def admin_tab() -> None:
+    if not st.session_state.get("user", {}).get("is_admin"):
+        st.error("Admins only.")
+        return
+
     overview = store.admin_overview()
     totals = overview["totals"]
 

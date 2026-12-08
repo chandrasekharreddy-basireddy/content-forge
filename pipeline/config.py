@@ -51,7 +51,7 @@ def _num(name: str, default: float) -> float:
 
 # --- Sarvam credentials and endpoints ---------------------------------------
 
-# The only secret in the project. Never commit it.
+# The Sarvam key. ADMIN_EMAIL and ADMIN_PASSWORD are further down.
 SARVAM_API_KEY = _secret("SARVAM_API_KEY")
 
 CHAT_URL = _secret("SARVAM_CHAT_URL") or "https://api.sarvam.ai/v2/chat/completions"
@@ -85,7 +85,7 @@ TRANSLATE_TO = _secret("TRANSLATE_TO") or "hi-IN"
 # --- Storage ----------------------------------------------------------------
 
 # On Streamlit Cloud the filesystem is wiped when the app restarts, so the
-# history tab starts empty after a reboot. Supabase (optional) is persistent.
+# History tab starts empty after a reboot. The Supabase mirror is write-only.
 DB_PATH = _path("DB_PATH", str(ROOT / "data" / "runs.db"))
 OUTPUT_DIR = _path("OUTPUT_DIR", str(ROOT / "outputs"))
 
@@ -94,8 +94,8 @@ SUPABASE_KEY = _secret("SUPABASE_KEY")
 
 # --- Admin ------------------------------------------------------------------
 
-# Set both to get an admin account and the usage dashboard. Blank means no
-# admin exists, which is the right default for a fresh clone.
+# Set both to get an admin account and the Admin tab. Blank means no admin
+# exists, which is the right default for a fresh clone.
 ADMIN_EMAIL = _secret("ADMIN_EMAIL")
 ADMIN_PASSWORD = _secret("ADMIN_PASSWORD")
 
@@ -126,6 +126,9 @@ DEFAULT_OUTPUTS = ["summary", "quiz", "flashcards", "report", "slides"]
 
 # Refuse documents larger than this.
 MAX_UPLOAD_BYTES = int(_num("MAX_UPLOAD_BYTES", 10 * 1024 * 1024))
+
+# Minutes to add to a UTC timestamp when grouping runs by day. 330 is IST.
+TZ_OFFSET_MINUTES = int(_num("TZ_OFFSET_MINUTES", 330))
 
 # --- Cost -------------------------------------------------------------------
 

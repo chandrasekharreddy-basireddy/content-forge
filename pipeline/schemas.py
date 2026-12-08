@@ -1,16 +1,11 @@
 """The contract for every output type, in one table.
 
-Each entry in OUTPUT_SPECS says three things:
+Each entry in OUTPUT_SPECS has a label, a model role, the JSON Schema sent to
+the API as response_format, and the keys the local validator requires.
 
-    label        what a human calls it
-    model        "fast" or "strong" - which model role writes it
-    schema       the JSON Schema sent to the API as response_format
-    required     the keys our own validator insists on
-
-Why hand-write a validator when the API can guarantee the shape? Because the
-API guarantee only covers the API. A cached reply, a fake model in a test, or
-a repair that went wrong can all arrive without a key, and a KeyError in the
-export step would take the whole run down. This file is the safety net.
+The local validator is here because the API guarantee only covers replies from
+the API: a cached reply, a fake model in a test, or a failed repair can arrive
+without a key, and the export step would then fail on a missing field.
 """
 
 OUTPUT_SPECS: dict[str, dict] = {

@@ -1,10 +1,13 @@
 # Tool configuration only. There is no package to build: the project runs from
 # the repository root, which is why the imports are plain "from pipeline import".
 
+[project]
+requires-python = ">=3.11"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
-filterwarnings = ["ignore::DeprecationWarning"]
+filterwarnings = ["ignore::DeprecationWarning:streamlit.*"]
 
 [tool.ruff]
 line-length = 100

@@ -3,8 +3,8 @@
 -- Run this once, in the Supabase SQL editor, before setting SUPABASE_URL and
 -- SUPABASE_KEY in .env. The app writes one row per pipeline run.
 --
--- The same columns exist in the local SQLite database (pipeline/store.py), so
--- Power BI can read either source with the same queries.
+-- The local SQLite table in pipeline/store.py carries the same columns plus
+-- the users table, which is not mirrored here.
 
 create table if not exists public.runs (
     id            text primary key,
@@ -20,8 +20,13 @@ create table if not exists public.runs (
     tokens_out    integer not null default 0,
     duration_ms   integer not null default 0,
     depth         text,
-    payload       jsonb not null
+    payload       jsonb not null,
+    user_id       text,
+    outputs       text
 );
+
+-- Runs made before accounts existed have no owner.
+create index if not exists runs_user_id_idx on public.runs (user_id);
 
 -- The dashboard filters by date and groups by status, so index both.
 create index if not exists runs_created_at_idx on public.runs (created_at desc);
@@ -31,12 +36,12 @@ create index if not exists runs_status_idx on public.runs (status);
 -- but turning RLS on means the anon key cannot read the table by accident.
 alter table public.runs enable row level security;
 
--- Optional: let an authenticated user read their own dashboard data.
--- Uncomment if you later add per-user accounts.
+-- Accounts live in SQLite only. To mirror them, add a users table here and
+-- pass user_id through store.push_to_supabase, which already sends it.
 -- create policy "read runs" on public.runs
 --     for select to authenticated using (true);
 
--- A view for the dashboard, so Power BI has one obvious table to point at.
+-- A view for reporting, so the run log has one obvious table to point at.
 -- security_invoker = on matters: without it the view runs as its owner and
 -- hands anon a way around the row-level security above. Then revoke it from
 -- anon outright - the dashboard connects with the service key.

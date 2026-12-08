@@ -14,7 +14,7 @@ Built for **CDS208 - Emerging Tools and Applications**, Option 8:
 | Type | Solo project |
 | Model provider | Sarvam AI (chat completions V2 + translation endpoint) |
 
-Live app: add your Streamlit Cloud link here after deploying (see section 5).
+Live app: not deployed yet. Section 5 runs it locally; section 6 deploys it.
 
 ## 1. What it does
 
@@ -23,14 +23,16 @@ outputs plus an optional translation:
 
 | Output | What you get |
 |---|---|
-| Summary | 120-180 words of prose, five takeaways and a list of key terms |
-| Quiz | 5 multiple-choice questions, four options each, with explanations |
-| Flashcards | 8 question/answer cards |
-| Report | A titled document with four headed sections |
-| Slide outline | 6 slides with bullets and speaker notes |
+| Summary | 120-180 words of prose, four to seven takeaways and key terms |
+| Quiz | Multiple-choice questions, four options each, with explanations |
+| Flashcards | Question/answer cards |
+| Report | A titled document with headed sections |
+| Slide outline | Slides with bullets and speaker notes |
 | Translation | The summary in Hindi, Tamil, Telugu or another supported language |
 
-Every output can be downloaded as Markdown, Word, PowerPoint, CSV or JSON.
+Downloads differ by output: the summary as Markdown, Word or JSON; the quiz,
+flashcards and slide outline as Markdown, Word, PowerPoint, CSV or JSON; the
+report as Markdown, Word, PowerPoint or JSON; the translation as plain text.
 Every run is saved to the account that made it and shows up in that account's
 History tab, which can also be exported as a CSV.
 
@@ -63,7 +65,8 @@ Every step appends a row to a trace that is shown in the app.
 ## 3. Accounts and the admin view
 
 The app opens on a login screen with two tabs: **Log in** and **Create account**.
-An account needs a name, an email and a password of at least eight characters.
+An account needs an email and a password of at least eight characters. The name
+is optional.
 Passwords are stored as a salted PBKDF2-SHA256 hash in SQLite, never in plain
 text.
 
@@ -132,7 +135,8 @@ python scripts/cli.py evals/testset/01_water_budget.txt --fake --outputs summary
 1. Push this repository to GitHub (it is already public).
 2. Go to <https://share.streamlit.io> and sign in with GitHub.
 3. **New app** -> pick this repository, branch `main`, main file `app.py`.
-4. Open **Advanced settings -> Secrets** and paste:
+4. Open **Advanced settings**. Pick **Python 3.11** or **3.12** under the
+   Python version, then paste this into **Secrets**:
 
 ```toml
 SARVAM_API_KEY = "your-key-here"
@@ -149,8 +153,8 @@ Two things to know about the hosted version:
   reads the same names from `st.secrets` (see `pipeline/config.py`).
 - **The database resets.** Streamlit Cloud wipes the filesystem when the app
   restarts, so accounts and history are lost on a reboot and the admin account is
-  recreated from the secrets. Fill in the Supabase settings (and run
-  `sql/schema.sql`) if the history has to survive.
+  recreated from the secrets. The optional Supabase mirror copies the run log
+  only and nothing reads it back, so it does not restore the History tab.
 
 ## 7. Project structure
 
@@ -170,10 +174,12 @@ pipeline/
   auth.py              accounts, password hashing, the admin flag
 prompts/               five YAML prompts
 scripts/cli.py         run the pipeline from a terminal
-tests/                 154 offline tests with a fake model
+tests/                 154 offline tests, including the app screens
 evals/                 test documents, ROUGE-L and an LLM judge
-sql/schema.sql         the Supabase table and view
+sql/schema.sql         the optional Supabase table and view
+.github/workflows/     CI: lint, tests and a fake-model smoke test
 docs/report.md         project report
+.env.example           every setting, with the secrets blank
 ```
 
 ## 8. Tests
@@ -191,7 +197,7 @@ never need an API key. CI runs the same commands on Python 3.11 and 3.12.
 
 Cost is computed per call from token counts and the rates in `.env`
 (`RATE_IN_PER_M`, `RATE_OUT_PER_M`, rupees per million tokens). Every run shows
-its cost and token count in the app, and the History tab totals them. A summary
+its cost and token count in the app, and the History tab totals the cost. A summary
 plus a quiz from a two-page document costs a few paise at Sarvam's list price.
 Set `RATE_TRANSLATE_PER_M` if you want translation counted too; it is 0 by
 default because it is billed per character.

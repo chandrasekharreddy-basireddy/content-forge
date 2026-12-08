@@ -5,6 +5,7 @@ never loses a run. The same table shape is in sql/schema.sql.
 """
 
 import json
+import logging
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -12,6 +13,8 @@ from pathlib import Path
 import requests
 
 from . import config, exports
+
+log = logging.getLogger("content_forge.store")
 
 COLUMNS = (
     "id, doc_name, created_at, status, words, chunks, outputs_count, "
@@ -45,8 +48,11 @@ def connect(db_path: Path | None = None) -> sqlite3.Connection:
     """Open the database, creating the file and table if they are missing."""
     path = Path(db_path or config.DB_PATH)
     path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(path)
+    connection = sqlite3.connect(path, timeout=30)
     connection.row_factory = sqlite3.Row
+    # Several Streamlit sessions share one process and one file.
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("PRAGMA busy_timeout=30000")
     connection.execute(CREATE_TABLE)
     _migrate(connection)
     connection.commit()
@@ -56,10 +62,17 @@ def connect(db_path: Path | None = None) -> sqlite3.Connection:
 def _migrate(connection: sqlite3.Connection) -> None:
     """Add the columns that were introduced after the first version."""
     existing = {row["name"] for row in connection.execute("PRAGMA table_info(runs)")}
-    if "user_id" not in existing:
-        connection.execute("ALTER TABLE runs ADD COLUMN user_id TEXT")
-    if "outputs" not in existing:
-        connection.execute("ALTER TABLE runs ADD COLUMN outputs TEXT NOT NULL DEFAULT ''")
+    for name, ddl in (
+        ("user_id", "ALTER TABLE runs ADD COLUMN user_id TEXT"),
+        ("outputs", "ALTER TABLE runs ADD COLUMN outputs TEXT NOT NULL DEFAULT ''"),
+    ):
+        if name in existing:
+            continue
+        try:
+            connection.execute(ddl)
+        except sqlite3.OperationalError:
+            # Another connection added it between the check and the ALTER.
+            pass
 
 
 def save_run(
@@ -78,23 +91,40 @@ def save_run(
     placeholders = ",".join("?" for _ in names)
     try:
         with closing(connect(db_path)) as connection, connection:
+            # INSERT OR REPLACE deletes the old row, so a record that carries
+            # only a few fields would zero the rest. Keep what it omits.
+            existing = connection.execute(
+                "SELECT * FROM runs WHERE id = ?", (row["id"],)
+            ).fetchone()
+            if existing is not None:
+                if "usage" not in record:
+                    for key in ("cost_inr", "tokens_in", "tokens_out"):
+                        row[key] = existing[key]
+                if "outputs" not in record:
+                    for key in ("outputs_count", "avg_score", "outputs", "payload"):
+                        row[key] = existing[key]
+                if "plan" not in record:
+                    row["depth"] = existing["depth"]
+                if user_id is None:
+                    row["user_id"] = existing["user_id"]
+
             connection.execute(
                 f"INSERT OR REPLACE INTO runs ({COLUMNS}) VALUES ({placeholders})",
                 tuple(row[name] for name in names),
             )
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
         # A broken local database is a real problem, so report it to the caller.
+        log.warning("could not save run %s: %s", row.get("id"), exc)
         return False
 
     if supabase and config.SUPABASE_URL and config.SUPABASE_KEY:
-        push_to_supabase(record)
+        push_to_supabase(row)
 
     return True
 
 
-def push_to_supabase(record: dict) -> bool:
-    """Copy a run into Supabase. Returns False on any failure, never raises."""
-    row = to_row(record)
+def push_to_supabase(row: dict) -> bool:
+    """Copy one row into Supabase. Returns False on any failure, never raises."""
     body = {key: row[key] for key in row if key != "payload"}
     body["payload"] = json.loads(row["payload"])
 
@@ -117,10 +147,13 @@ def push_to_supabase(record: dict) -> bool:
 
 def to_row(record: dict, user_id: str | None = None) -> dict:
     """Flatten a run record into the columns of the runs table."""
+    outputs = record.get("outputs") or {}
+    plan = record.get("plan") or {}
+    usage = record.get("usage") or {}
     scores = [
         item["score"]
-        for item in record.get("outputs", {}).values()
-        if isinstance(item.get("score"), int)
+        for item in outputs.values()
+        if isinstance(item, dict) and isinstance(item.get("score"), int)
     ]
     return {
         "id": record.get("id", ""),
@@ -129,24 +162,36 @@ def to_row(record: dict, user_id: str | None = None) -> dict:
         "status": record.get("status", "unknown"),
         "words": int(record.get("words", 0)),
         "chunks": int(record.get("chunks", 0)),
-        "outputs_count": len(record.get("outputs", {})),
+        "outputs_count": len(outputs),
         "avg_score": round(sum(scores) / len(scores), 2) if scores else None,
-        "cost_inr": float(record.get("usage", {}).get("cost_inr", 0.0)),
-        "tokens_in": int(record.get("usage", {}).get("prompt_tokens", 0)),
-        "tokens_out": int(record.get("usage", {}).get("completion_tokens", 0)),
+        "cost_inr": float(usage.get("cost_inr", 0.0)),
+        "tokens_in": int(usage.get("prompt_tokens", 0)),
+        "tokens_out": int(usage.get("completion_tokens", 0)),
         "duration_ms": int(record.get("duration_ms", 0)),
-        "depth": record.get("plan", {}).get("depth", ""),
+        "depth": plan.get("depth", ""),
         "payload": json.dumps(record, ensure_ascii=False),
         "user_id": user_id,
-        "outputs": json.dumps(sorted(record.get("outputs", {})), ensure_ascii=False),
+        "outputs": json.dumps(sorted(outputs), ensure_ascii=False),
     }
 
 
+def _scope(user_id: str | None, all_users: bool) -> tuple[str, list]:
+    """The WHERE clause for a query, refusing to return every user by accident."""
+    if user_id:
+        return "WHERE user_id = ?", [user_id]
+    if all_users:
+        return "", []
+    raise ValueError("pass a user_id, or all_users=True for the admin view")
+
+
 def list_runs(
-    limit: int = 50, db_path: Path | None = None, user_id: str | None = None
+    limit: int = 50,
+    db_path: Path | None = None,
+    user_id: str | None = None,
+    all_users: bool = False,
 ) -> list[dict]:
     """The most recent runs, newest first, without the payload."""
-    where, params = ("WHERE user_id = ?", [user_id]) if user_id else ("", [])
+    where, params = _scope(user_id, all_users)
     with closing(connect(db_path)) as connection:
         rows = connection.execute(
             "SELECT id, doc_name, created_at, status, words, outputs_count, avg_score, "
@@ -157,20 +202,31 @@ def list_runs(
     return [dict(row) for row in rows]
 
 
-def get_run(run_id: str, db_path: Path | None = None) -> dict | None:
-    """One full run, payload included, or None."""
+def get_run(
+    run_id: str, db_path: Path | None = None, user_id: str | None = None
+) -> dict | None:
+    """One full run, payload included, or None.
+
+    Pass user_id to get a run only when it belongs to that account.
+    """
+    sql = "SELECT payload FROM runs WHERE id = ?"
+    params: tuple = (run_id,)
+    if user_id:
+        sql += " AND user_id = ?"
+        params = (run_id, user_id)
     with closing(connect(db_path)) as connection:
-        row = connection.execute(
-            "SELECT payload FROM runs WHERE id = ?", (run_id,)
-        ).fetchone()
+        row = connection.execute(sql, params).fetchone()
     if row is None:
         return None
     return json.loads(row["payload"])
 
 
-def runs_as_csv(db_path: Path | None = None, user_id: str | None = None) -> str:
-    """Every run as CSV text. Pass user_id to export one account's runs."""
-    where, params = ("WHERE user_id = ?", (user_id,)) if user_id else ("", ())
+def runs_as_csv(
+    db_path: Path | None = None, user_id: str | None = None, all_users: bool = False
+) -> str:
+    """Runs as CSV text. Pass user_id for one account, all_users for the admin export."""
+    where, params = _scope(user_id, all_users)
+    params = tuple(params)
     with closing(connect(db_path)) as connection:
         rows = connection.execute(
             "SELECT id, doc_name, created_at, status, words, chunks, outputs_count, "
@@ -207,13 +263,17 @@ def runs_as_csv(db_path: Path | None = None, user_id: str | None = None) -> str:
     return "\n".join(lines) + "\n"
 
 
-def stats(db_path: Path | None = None, user_id: str | None = None) -> dict:
+def stats(
+    db_path: Path | None = None, user_id: str | None = None, all_users: bool = False
+) -> dict:
     """The four numbers the app header and the history tab show."""
-    where, params = ("WHERE user_id = ?", (user_id,)) if user_id else ("", ())
+    where, params = _scope(user_id, all_users)
+    params = tuple(params)
     with closing(connect(db_path)) as connection:
         row = connection.execute(
             "SELECT COUNT(*) AS runs, COALESCE(SUM(outputs_count),0) AS outputs, "
-            "COALESCE(AVG(avg_score),0) AS score, COALESCE(SUM(cost_inr),0) AS cost "
+            "COALESCE(AVG(avg_score),0) AS score, COALESCE(SUM(cost_inr),0) AS cost, "
+            "COUNT(avg_score) AS scored "
             f"FROM runs {where}",
             params,
         ).fetchone()
@@ -222,6 +282,7 @@ def stats(db_path: Path | None = None, user_id: str | None = None) -> dict:
         "outputs": row["outputs"],
         "avg_score": round(row["score"], 2),
         "cost_inr": round(row["cost"], 4),
+        "scored": row["scored"],
     }
 
 
@@ -242,8 +303,11 @@ def usage_by_output(db_path: Path | None = None) -> list[dict]:
             names = json.loads(row["outputs"] or "[]")
         except ValueError:
             continue
+        if not isinstance(names, list):
+            continue
         for name in names:
-            counts[name] = counts.get(name, 0) + 1
+            if isinstance(name, str):
+                counts[name] = counts.get(name, 0) + 1
     return [
         {"output": name, "runs": count}
         for name, count in sorted(counts.items(), key=lambda item: -item[1])
@@ -251,11 +315,18 @@ def usage_by_output(db_path: Path | None = None) -> list[dict]:
 
 
 def cost_by_day(db_path: Path | None = None) -> list[dict]:
-    """Runs and cost per day, oldest first."""
+    """Runs and cost per day, oldest first, grouped in local time.
+
+    Timestamps are stored in UTC, so the offset moves an 01:00 IST run into the
+    right day instead of the one before.
+    """
+    offset = f"{config.TZ_OFFSET_MINUTES:+d} minutes"
     with closing(connect(db_path)) as connection:
         rows = connection.execute(
-            "SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS runs, "
-            "SUM(cost_inr) AS cost FROM runs GROUP BY day ORDER BY day"
+            "SELECT date(created_at, ?) AS day, COUNT(*) AS runs, "
+            "SUM(cost_inr) AS cost FROM runs "
+            "WHERE created_at <> '' GROUP BY day ORDER BY day",
+            (offset,),
         ).fetchall()
     return [
         {"day": row["day"], "runs": row["runs"], "cost": round(row["cost"] or 0, 4)}
@@ -298,7 +369,7 @@ def per_user(db_path: Path | None = None) -> list[dict]:
             "FROM users u LEFT JOIN runs r ON r.user_id = u.id "
             "GROUP BY u.id ORDER BY runs DESC, u.email"
         ).fetchall()
-    return [
+    people = [
         {
             "name": row["name"] or "-",
             "email": row["email"],
@@ -310,8 +381,29 @@ def per_user(db_path: Path | None = None) -> list[dict]:
         for row in rows
     ]
 
+    # Runs saved before accounts existed have no owner. They count in the
+    # header, so they need a row here or the two numbers do not add up.
+    with closing(connect(db_path)) as connection:
+        orphans = connection.execute(
+            "SELECT COUNT(*) AS runs, COALESCE(SUM(cost_inr), 0) AS cost FROM runs "
+            "WHERE user_id IS NULL OR user_id NOT IN (SELECT id FROM users)"
+        ).fetchone()
+    if orphans["runs"]:
+        people.append(
+            {
+                "name": "Unassigned",
+                "email": "(saved before accounts)",
+                "admin": False,
+                "runs": orphans["runs"],
+                "cost": round(orphans["cost"] or 0, 4),
+                "last_run": "",
+            }
+        )
+    return people
+
 
 def count_users(db_path: Path | None = None) -> int:
+    """How many accounts exist, for the admin totals."""
     with closing(connect(db_path)) as connection:
         if not _table_exists(connection, "users"):
             return 0
@@ -319,15 +411,28 @@ def count_users(db_path: Path | None = None) -> int:
 
 
 def admin_overview(db_path: Path | None = None) -> dict:
-    """Everything the admin tab shows, in one call."""
-    totals = stats(db_path=db_path)
+    """Everything the admin tab shows, in one call.
+
+    Each section is guarded on its own: one odd row must not blank the page.
+    """
+
+    def safe(function, default):
+        try:
+            return function(db_path=db_path)
+        except Exception:  # noqa: BLE001 - a chart must not take the tab down
+            log.exception("admin section failed")
+            return default
+
     return {
-        "totals": totals,
-        "users": count_users(db_path=db_path),
-        "by_output": usage_by_output(db_path=db_path),
-        "by_day": cost_by_day(db_path=db_path),
-        "by_status": status_counts(db_path=db_path),
-        "top_documents": top_documents(db_path=db_path),
-        "per_user": per_user(db_path=db_path),
-        "recent": list_runs(limit=25, db_path=db_path),
+        "totals": safe(
+            lambda db_path: stats(db_path=db_path, all_users=True),
+            {"runs": 0, "outputs": 0, "avg_score": 0, "cost_inr": 0, "scored": 0},
+        ),
+        "users": safe(count_users, 0),
+        "by_output": safe(usage_by_output, []),
+        "by_day": safe(cost_by_day, []),
+        "by_status": safe(status_counts, []),
+        "top_documents": safe(top_documents, []),
+        "per_user": safe(per_user, []),
+        "recent": safe(lambda db_path: list_runs(limit=25, db_path=db_path, all_users=True), []),
     }

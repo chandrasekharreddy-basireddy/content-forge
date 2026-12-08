@@ -63,10 +63,8 @@ def _appears(draft: tuple[str, float, bool], source: list[tuple[str, float, bool
         if source_written == written:
             return True
 
-    # A plain number is compared only against source numbers that were written
-    # with a magnitude suffix (96000 against 96K). Comparing it against every
-    # source value with a tolerance would let 2006 pass as 2026, which is the
-    # one kind of error a reader notices first.
+    # A plain number is only compared with source numbers that carried a
+    # magnitude suffix, so 2006 cannot pass as 2026.
     for _written, source_value, source_had_suffix in source:
         if not had_suffix and not source_had_suffix:
             continue

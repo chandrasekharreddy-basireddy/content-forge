@@ -298,9 +298,8 @@ def critique(
     score = max(1, min(5, score))
     verdict = str(result.get("verdict", "revise"))
 
-    # The critic is a model and can be talked out of its own rubric: in one run
-    # it found an invented figure and still scored 4. A number the source does
-    # not contain is checkable without judgement, so check it here instead.
+    # A number the source does not contain is checkable without judgement, so
+    # check it here rather than trusting the critic's score.
     if config.GROUNDING_CHECK:
         shape = checks.length_defects(output, draft)
         if shape:

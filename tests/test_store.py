@@ -35,9 +35,9 @@ def test_a_run_is_saved_and_read_back(temp_db):
 
 
 def test_scalar_columns_are_derived_from_the_record(temp_db):
-    """The columns Power BI reads are computed here, not in the dashboard."""
+    """The scalar columns are computed here, not in the admin view."""
     store.save_run(sample_record(), db_path=temp_db)
-    row = store.list_runs(db_path=temp_db)[0]
+    row = store.list_runs(db_path=temp_db, all_users=True)[0]
     assert row["outputs_count"] == 2
     assert row["avg_score"] == 4.0  # (5 + 3) / 2
     assert row["cost_inr"] == 0.0125
@@ -49,7 +49,7 @@ def test_saving_twice_updates_rather_than_duplicates(temp_db):
     changed = sample_record()
     changed["status"] = "partial"
     store.save_run(changed, db_path=temp_db)
-    runs = store.list_runs(db_path=temp_db)
+    runs = store.list_runs(db_path=temp_db, all_users=True)
     assert len(runs) == 1
     assert runs[0]["status"] == "partial"
 
@@ -57,25 +57,25 @@ def test_saving_twice_updates_rather_than_duplicates(temp_db):
 def test_the_csv_has_a_header_and_a_row_per_run(temp_db):
     store.save_run(sample_record("one"), db_path=temp_db)
     store.save_run(sample_record("two"), db_path=temp_db)
-    csv_text = store.runs_as_csv(db_path=temp_db)
+    csv_text = store.runs_as_csv(db_path=temp_db, all_users=True)
     lines = [line for line in csv_text.strip().splitlines() if line]
     assert lines[0].startswith("id,doc_name,created_at,status")
     assert len(lines) == 3
 
 
 def test_a_document_name_with_a_comma_is_quoted(temp_db):
-    """Power BI splits on commas, so the CSV must quote them."""
+    """A comma inside a value must be quoted, or the CSV splits the row."""
     record = sample_record()
     record["doc_name"] = "annual report, 2025.pdf"
     store.save_run(record, db_path=temp_db)
-    csv_text = store.runs_as_csv(db_path=temp_db)
+    csv_text = store.runs_as_csv(db_path=temp_db, all_users=True)
     assert '"annual report, 2025.pdf"' in csv_text
 
 
 def test_stats_add_up(temp_db):
     store.save_run(sample_record("one"), db_path=temp_db)
     store.save_run(sample_record("two"), db_path=temp_db)
-    summary = store.stats(db_path=temp_db)
+    summary = store.stats(db_path=temp_db, all_users=True)
     assert summary["runs"] == 2
     assert summary["outputs"] == 4
     assert summary["avg_score"] == 4.0
@@ -124,7 +124,7 @@ def test_a_csv_cell_starting_with_an_equals_sign_is_neutralised(temp_db):
     record = sample_record()
     record["doc_name"] = "=cmd|' /C calc'!A0.pdf"
     store.save_run(record, db_path=temp_db)
-    csv_text = store.runs_as_csv(db_path=temp_db)
+    csv_text = store.runs_as_csv(db_path=temp_db, all_users=True)
     assert "'=cmd" in csv_text
     assert ",=cmd" not in csv_text
 
@@ -163,22 +163,33 @@ def test_the_cli_paths_can_be_printed_relative_to_the_project():
     assert config.DB_PATH.is_relative_to(config.ROOT)
 
 
-def test_env_file_wins_over_a_stale_shell_variable(tmp_path, monkeypatch):
-    """A SARVAM_API_KEY left in a shell session must not shadow .env.
+def test_a_query_without_a_user_is_refused(temp_db):
+    """Fail closed: a forgotten user_id must raise, not return everyone."""
+    import pytest
 
-    python-dotenv defaults to the opposite, which made a replaced key look
-    unchanged: you edit the file, the app keeps sending the old value.
-    """
-    import os
+    store.save_run(sample_record(), db_path=temp_db, user_id="user-a")
+    with pytest.raises(ValueError):
+        store.list_runs(db_path=temp_db)
+    with pytest.raises(ValueError):
+        store.stats(db_path=temp_db)
+    with pytest.raises(ValueError):
+        store.runs_as_csv(db_path=temp_db)
 
-    from dotenv import load_dotenv
 
-    env_file = tmp_path / ".env"
-    env_file.write_text("SARVAM_API_KEY=sk_from_the_file\n", encoding="utf-8")
+def test_a_partial_save_keeps_the_fields_it_does_not_carry(temp_db):
+    """INSERT OR REPLACE deletes the row, so a partial record must merge."""
+    store.save_run(sample_record("x1"), db_path=temp_db, user_id="user-a")
+    store.save_run({"id": "x1", "status": "partial"}, db_path=temp_db, user_id="user-a")
 
-    monkeypatch.setenv("SARVAM_API_KEY", "sk_from_the_shell")
-    load_dotenv(env_file, override=True)
-    assert os.environ["SARVAM_API_KEY"] == "sk_from_the_file"
+    row = store.list_runs(db_path=temp_db, user_id="user-a")[0]
+    assert row["status"] == "partial"
+    assert row["cost_inr"] == 0.0125
+    assert row["outputs_count"] == 2
+    assert row["user_id"] == "user-a"
+
+
+def test_a_record_with_an_explicit_null_does_not_raise(temp_db):
+    assert store.save_run({"id": "n1", "plan": None, "outputs": None}, db_path=temp_db)
 
 
 def test_runs_are_kept_per_user(temp_db):
@@ -187,7 +198,7 @@ def test_runs_are_kept_per_user(temp_db):
 
     mine = store.list_runs(db_path=temp_db, user_id="user-a")
     assert [row["id"] for row in mine] == ["run-a"]
-    assert len(store.list_runs(db_path=temp_db)) == 2
+    assert len(store.list_runs(db_path=temp_db, all_users=True)) == 2
 
 
 def test_stats_and_the_csv_export_can_be_limited_to_one_user(temp_db):

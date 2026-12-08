@@ -5,8 +5,8 @@ Two functions matter:
     chat(...)       sends a chat conversation and returns (text, usage)
     translate(...)  sends text to the dedicated translation endpoint
 
-Everything else in the pipeline calls these two and never touches HTTP.
-That is deliberate: when a provider changes its API, you edit this file only.
+Everything else in the pipeline calls these two and never touches HTTP, so a
+provider change means editing this file only.
 """
 
 import json

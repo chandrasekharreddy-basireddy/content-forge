@@ -6,7 +6,7 @@ Run it:
     python evals/run_eval.py --fake          # no key, fake model, pipeline only
     python evals/run_eval.py --limit 3       # a quick check
 
-It compares the generated summary of each document with a human-written
+It compares the generated summary of each document with a reference
 reference summary, in two ways:
 
     ROUGE-L      word overlap, computed locally in evals/rouge.py
@@ -18,8 +18,8 @@ both, and saying plainly which one is noisy, is the honest answer.
 
 Expected layout:
 
-    evals/testset/          20 documents you did not write, licence-safe
-    evals/references/       one human-written summary per document, same name
+    evals/testset/          11 documents, licence-safe
+    evals/references/       one reference summary per document, same name
 """
 
 import argparse

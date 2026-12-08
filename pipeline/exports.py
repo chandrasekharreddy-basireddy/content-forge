@@ -198,7 +198,7 @@ def pptx_bytes(output: str, obj: dict, doc_name: str = "") -> bytes:
 def csv_safe(value) -> str:
     """Prefix a cell a spreadsheet would run as a formula.
 
-    Excel and Power BI execute a cell that starts with =, +, - or @, so text
+    Excel executes a cell that starts with =, +, - or @, so text
     that came from a document must never reach them bare.
     """
     text = "" if value is None else str(value)

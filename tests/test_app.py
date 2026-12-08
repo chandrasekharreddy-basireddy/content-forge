@@ -132,8 +132,9 @@ def test_logging_out_returns_to_the_login_screen_and_forgets_the_user(app_db):
 
 def test_the_admin_tab_renders_with_runs_in_it(app_db, monkeypatch):
     """The CSV button used to call the export without the admin flag and crash."""
-    from pipeline import runner, store
     from fakes import FakeModel
+
+    from pipeline import runner, store
 
     monkeypatch.setattr(config, "ADMIN_EMAIL", "admin@example.com")
     monkeypatch.setattr(config, "ADMIN_PASSWORD", "adminpass123")

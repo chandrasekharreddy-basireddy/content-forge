@@ -93,8 +93,11 @@ def _appears(draft: tuple, source: list[tuple], source_compact: str = "") -> boo
 # Number words a draft can use instead of digits. "Seven districts" when the
 # source says four is the same fabrication as "7 districts", and it was never
 # checked because the scan only looked at digits.
+# Only words that count something: "seven districts" is a claim, while
+# "Stage Three" is a label and "one of three" is prose. A first attempt checked
+# every number word and flagged labels, which cost two repairs on a good deck.
 NUMBER_WORDS = {
-    "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+    "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
     "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13,
     "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
     "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40,
@@ -104,14 +107,21 @@ NUMBER_WORDS = {
 # Units are not figures: "crore" and "million" describe a number rather than
 # being one, and flagging them would fail every Indian document.
 
-WORD_NUMBER = re.compile(r"\b(" + "|".join(NUMBER_WORDS) + r")\b", re.IGNORECASE)
+# A quantity: the word, then a lowercase plural noun. That is what a fabricated
+# figure looks like ("seven districts"), and it excludes "Stage Three" and
+# "one of three".
+WORD_NUMBER = re.compile(
+    r"(?<![A-Za-z])(" + "|".join(NUMBER_WORDS) + r")\s+([a-z]{3,}s)\b"
+)
 
 
 def word_numbers_in(text: str) -> list[str]:
-    """Every number written as a word, in order, deduplicated."""
+    """Number words used as a quantity, in order, deduplicated."""
     seen: list[str] = []
     for match in WORD_NUMBER.finditer(text or ""):
-        word = match.group(1).lower()
+        word = match.group(1)
+        if word != word.lower():  # "Four stages" at a sentence start is fine
+            continue
         if word not in seen:
             seen.append(word)
     return seen

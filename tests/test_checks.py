@@ -2,7 +2,7 @@
 
 This is the part of the critic that is not a model: every number in a draft is
 looked up in the source, and one that is missing overrides the score. It exists
-because a measured run found an invented figure and still scored the draft 4/5.
+because the critic once found an invented figure and still scored the draft 4/5.
 """
 
 from pipeline import agents, checks, config
@@ -172,7 +172,7 @@ def test_the_shape_check_caps_the_score(monkeypatch):
 
 
 def test_a_magnitude_suffix_matches_the_expanded_figure():
-    """A measured run flagged 78000 and 96000 as invented because the source
+    """78000 and 96000 were flagged as invented because the source
     wrote them 78K and 96K. Rounding to a magnitude is summarising, not lying."""
     source = "Revenue 2.90M across 96K trips, 78K of them by card."
     draft = {"summary": "Revenue 2,899,158.52 across 96000 trips, 78000 by card."}

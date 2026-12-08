@@ -92,6 +92,13 @@ OUTPUT_DIR = _path("OUTPUT_DIR", str(ROOT / "outputs"))
 SUPABASE_URL = _secret("SUPABASE_URL").rstrip("/")
 SUPABASE_KEY = _secret("SUPABASE_KEY")
 
+# --- Admin ------------------------------------------------------------------
+
+# Set both to get an admin account and the usage dashboard. Blank means no
+# admin exists, which is the right default for a fresh clone.
+ADMIN_EMAIL = _secret("ADMIN_EMAIL")
+ADMIN_PASSWORD = _secret("ADMIN_PASSWORD")
+
 # --- Pipeline behaviour -----------------------------------------------------
 
 # 1200 characters is roughly 300 tokens of English.

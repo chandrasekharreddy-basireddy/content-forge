@@ -1,4 +1,6 @@
-"""Tests for the run store: local SQLite, and the CSV that feeds Power BI."""
+"""Tests for the run store: local SQLite, per-user history and the CSV export."""
+
+import sqlite3
 
 from pipeline import store
 
@@ -177,3 +179,70 @@ def test_env_file_wins_over_a_stale_shell_variable(tmp_path, monkeypatch):
     monkeypatch.setenv("SARVAM_API_KEY", "sk_from_the_shell")
     load_dotenv(env_file, override=True)
     assert os.environ["SARVAM_API_KEY"] == "sk_from_the_file"
+
+
+def test_runs_are_kept_per_user(temp_db):
+    store.save_run(sample_record("run-a"), db_path=temp_db, user_id="user-a")
+    store.save_run(sample_record("run-b"), db_path=temp_db, user_id="user-b")
+
+    mine = store.list_runs(db_path=temp_db, user_id="user-a")
+    assert [row["id"] for row in mine] == ["run-a"]
+    assert len(store.list_runs(db_path=temp_db)) == 2
+
+
+def test_stats_and_the_csv_export_can_be_limited_to_one_user(temp_db):
+    store.save_run(sample_record("run-a"), db_path=temp_db, user_id="user-a")
+    store.save_run(sample_record("run-b"), db_path=temp_db, user_id="user-b")
+
+    assert store.stats(db_path=temp_db, user_id="user-a")["runs"] == 1
+    csv_text = store.runs_as_csv(db_path=temp_db, user_id="user-a")
+    assert "run-a" in csv_text
+    assert "run-b" not in csv_text
+
+
+def test_an_older_database_gains_the_new_columns(tmp_path):
+    """A database made before accounts existed must still open."""
+    path = tmp_path / "old.db"
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "CREATE TABLE runs (id TEXT PRIMARY KEY, doc_name TEXT NOT NULL, "
+        "created_at TEXT NOT NULL, status TEXT NOT NULL, words INTEGER NOT NULL DEFAULT 0, "
+        "chunks INTEGER NOT NULL DEFAULT 0, outputs_count INTEGER NOT NULL DEFAULT 0, "
+        "avg_score REAL, cost_inr REAL NOT NULL DEFAULT 0, "
+        "tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0, "
+        "duration_ms INTEGER NOT NULL DEFAULT 0, depth TEXT, payload TEXT NOT NULL)"
+    )
+    connection.commit()
+    connection.close()
+
+    assert store.save_run(sample_record(), db_path=path, user_id="user-a") is True
+    rows = store.list_runs(db_path=path, user_id="user-a")
+    assert len(rows) == 1
+
+
+def test_usage_by_output_counts_each_type(temp_db):
+    store.save_run(sample_record("run-a"), db_path=temp_db, user_id="user-a")
+    store.save_run(sample_record("run-b"), db_path=temp_db, user_id="user-b")
+
+    usage = {row["output"]: row["runs"] for row in store.usage_by_output(db_path=temp_db)}
+    assert usage == {"quiz": 2, "summary": 2}
+
+
+def test_the_admin_overview_has_every_section(temp_db):
+    store.save_run(sample_record(), db_path=temp_db, user_id="user-a")
+    overview = store.admin_overview(db_path=temp_db)
+
+    assert overview["totals"]["runs"] == 1
+    assert overview["by_output"]
+    assert overview["by_day"][0]["day"] == "2026-11-19"
+    assert overview["by_status"] == [{"status": "ok", "runs": 1}]
+    assert overview["top_documents"][0]["document"] == "pilot.pdf"
+    assert overview["recent"]
+
+
+def test_the_admin_overview_works_before_any_account_exists(temp_db):
+    """The users table may not exist yet; the dashboard must not raise."""
+    store.save_run(sample_record(), db_path=temp_db)
+    overview = store.admin_overview(db_path=temp_db)
+    assert overview["users"] == 0
+    assert overview["per_user"] == []

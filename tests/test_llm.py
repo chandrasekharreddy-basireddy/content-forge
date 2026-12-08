@@ -203,7 +203,7 @@ def test_a_real_model_id_passes_through_untouched(sent):
 
 
 def test_a_network_error_is_retried_then_raised(monkeypatch):
-    """Bad wifi in a viva room is the failure this must survive."""
+    """A dropped connection is the failure this must survive."""
     import requests
 
     monkeypatch.setattr(llm.time, "sleep", lambda seconds: None)

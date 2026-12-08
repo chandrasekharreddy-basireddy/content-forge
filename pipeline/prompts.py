@@ -4,7 +4,7 @@ Keeping prompts in YAML rather than in Python strings has one purpose: you can
 read, diff and rewrite them without touching code, and the prompt text is the
 thing you are actually being marked on.
 
-Two rules this file exists to enforce, both learned the hard way:
+Two rules this file enforces:
 
 1. A prompt file is loaded with yaml.safe_load, and the prompt body must be a
    literal block (|) or quoted. A bare line starting with "{" is a YAML flow

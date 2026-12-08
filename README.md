@@ -18,8 +18,8 @@ Live app: add your Streamlit Cloud link here after deploying (see section 5).
 
 ## 1. What it does
 
-Upload a PDF, DOCX, TXT or MD file and the app produces up to five outputs,
-plus an optional translation:
+Log in, upload a PDF, DOCX, TXT or MD file, and the app produces up to five
+outputs plus an optional translation:
 
 | Output | What you get |
 |---|---|
@@ -30,8 +30,9 @@ plus an optional translation:
 | Slide outline | 6 slides with bullets and speaker notes |
 | Translation | The summary in Hindi, Tamil, Telugu or another supported language |
 
-Every output can be downloaded as Markdown, Word, PowerPoint, CSV or JSON. All
-runs are logged in SQLite and can be exported as a CSV from the History tab.
+Every output can be downloaded as Markdown, Word, PowerPoint, CSV or JSON.
+Every run is saved to the account that made it and shows up in that account's
+History tab, which can also be exported as a CSV.
 
 ## 2. How it works
 
@@ -59,7 +60,37 @@ The whole workflow is in `pipeline/runner.py` and uses no orchestration
 framework - one `for` loop over the outputs and one `while` loop for repairs.
 Every step appends a row to a trace that is shown in the app.
 
-## 3. Technologies
+## 3. Accounts and the admin view
+
+The app opens on a login screen with two tabs: **Log in** and **Create account**.
+An account needs a name, an email and a password of at least eight characters.
+Passwords are stored as a salted PBKDF2-SHA256 hash in SQLite, never in plain
+text.
+
+Each account sees only its own history. An admin account additionally gets an
+**Admin** tab with:
+
+- accounts, runs, outputs produced and total cost
+- a chart of which output types are used most (summary, quiz, flashcards...)
+- cost per day
+- how runs ended (ok, partial, failed)
+- the most used documents
+- a table of every account with its run count and spend
+- recent runs from all users, downloadable as a CSV
+
+The admin account comes from two settings. Add them to `.env` or to the app
+secrets:
+
+```toml
+ADMIN_EMAIL = "you@example.com"
+ADMIN_PASSWORD = "choose-a-password"
+```
+
+The account is created the first time the app starts, and the password follows
+whatever is in the settings. Leave both blank and no admin exists, which is the
+right default for a fresh clone.
+
+## 4. Technologies
 
 | Layer | Used |
 |---|---|
@@ -70,9 +101,9 @@ Every step appends a row to a trace that is shown in the app.
 | Prompts | YAML files in `prompts/`, loaded with PyYAML |
 | Storage | SQLite (optional Supabase mirror) |
 | Exports | python-docx, python-pptx, csv, json |
-| Tests | pytest, 131 tests, no network needed |
+| Tests | pytest, 154 tests, no network needed |
 
-## 4. Run it locally
+## 5. Run it locally
 
 ```bash
 git clone https://github.com/chandrasekharreddy-basireddy/content-forge.git
@@ -96,7 +127,7 @@ Without a key you can still run the pipeline on the fake model:
 python scripts/cli.py evals/testset/01_water_budget.txt --fake --outputs summary quiz
 ```
 
-## 5. Deploy on Streamlit Community Cloud
+## 6. Deploy on Streamlit Community Cloud
 
 1. Push this repository to GitHub (it is already public).
 2. Go to <https://share.streamlit.io> and sign in with GitHub.
@@ -105,6 +136,8 @@ python scripts/cli.py evals/testset/01_water_budget.txt --fake --outputs summary
 
 ```toml
 SARVAM_API_KEY = "your-key-here"
+ADMIN_EMAIL = "you@example.com"
+ADMIN_PASSWORD = "choose-a-password"
 ```
 
 5. Deploy. The first build installs `requirements.txt` and takes two or three
@@ -115,10 +148,11 @@ Two things to know about the hosted version:
 - **Secrets, not `.env`.** There is no `.env` file on Streamlit Cloud, so the app
   reads the same names from `st.secrets` (see `pipeline/config.py`).
 - **The database resets.** Streamlit Cloud wipes the filesystem when the app
-  restarts, so the History tab starts empty after a reboot. Fill in the Supabase
-  settings (and run `sql/schema.sql`) if the history has to survive.
+  restarts, so accounts and history are lost on a reboot and the admin account is
+  recreated from the secrets. Fill in the Supabase settings (and run
+  `sql/schema.sql`) if the history has to survive.
 
-## 6. Project structure
+## 7. Project structure
 
 ```
 app.py                 Streamlit UI: upload, run, preview, download, history
@@ -132,27 +166,28 @@ pipeline/
   checks.py            number grounding and length checks, no model needed
   runner.py            the workflow: chunk -> facts -> plan -> write -> critique
   exports.py           Markdown, Word, PowerPoint, CSV and JSON exports
-  store.py             SQLite run log, optional Supabase mirror
+  store.py             SQLite run log, per-user history, admin queries
+  auth.py              accounts, password hashing, the admin flag
 prompts/               five YAML prompts
 scripts/cli.py         run the pipeline from a terminal
-tests/                 131 offline tests with a fake model
+tests/                 154 offline tests with a fake model
 evals/                 test documents, ROUGE-L and an LLM judge
 sql/schema.sql         the Supabase table and view
 docs/report.md         project report
 ```
 
-## 7. Tests
+## 8. Tests
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q          # 131 tests, all offline
+pytest -q          # 154 tests, all offline
 ruff check .       # lint
 ```
 
 The tests swap `llm.chat` for a fake model, so they never touch the network and
 never need an API key. CI runs the same commands on Python 3.11 and 3.12.
 
-## 8. Cost
+## 9. Cost
 
 Cost is computed per call from token counts and the rates in `.env`
 (`RATE_IN_PER_M`, `RATE_OUT_PER_M`, rupees per million tokens). Every run shows
@@ -161,7 +196,7 @@ plus a quiz from a two-page document costs a few paise at Sarvam's list price.
 Set `RATE_TRANSLATE_PER_M` if you want translation counted too; it is 0 by
 default because it is billed per character.
 
-## 9. Limitations
+## 10. Limitations
 
 - Scanned PDFs have no text layer, so they need OCR before upload.
 - The number check catches unsourced figures, not unsourced claims.

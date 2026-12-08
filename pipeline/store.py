@@ -15,7 +15,8 @@ from . import config, exports
 
 COLUMNS = (
     "id, doc_name, created_at, status, words, chunks, outputs_count, "
-    "avg_score, cost_inr, tokens_in, tokens_out, duration_ms, depth, payload"
+    "avg_score, cost_inr, tokens_in, tokens_out, duration_ms, depth, payload, "
+    "user_id, outputs"
 )
 
 CREATE_TABLE = """
@@ -33,7 +34,9 @@ CREATE TABLE IF NOT EXISTS runs (
     tokens_out    INTEGER NOT NULL DEFAULT 0,
     duration_ms   INTEGER NOT NULL DEFAULT 0,
     depth         TEXT,
-    payload       TEXT NOT NULL
+    payload       TEXT NOT NULL,
+    user_id       TEXT,
+    outputs       TEXT NOT NULL DEFAULT ''
 )
 """
 
@@ -45,8 +48,18 @@ def connect(db_path: Path | None = None) -> sqlite3.Connection:
     connection = sqlite3.connect(path)
     connection.row_factory = sqlite3.Row
     connection.execute(CREATE_TABLE)
+    _migrate(connection)
     connection.commit()
     return connection
+
+
+def _migrate(connection: sqlite3.Connection) -> None:
+    """Add the columns that were introduced after the first version."""
+    existing = {row["name"] for row in connection.execute("PRAGMA table_info(runs)")}
+    if "user_id" not in existing:
+        connection.execute("ALTER TABLE runs ADD COLUMN user_id TEXT")
+    if "outputs" not in existing:
+        connection.execute("ALTER TABLE runs ADD COLUMN outputs TEXT NOT NULL DEFAULT ''")
 
 
 def save_run(
@@ -54,33 +67,20 @@ def save_run(
     db_path: Path | None = None,
     supabase: bool = True,
     keep_payload: bool = True,
+    user_id: str | None = None,
 ) -> bool:
     """Save one run locally, then try Supabase. Returns True if the local save worked."""
-    row = to_row(record)
+    row = to_row(record, user_id=user_id)
     if not keep_payload:
         row["payload"] = json.dumps({"id": row["id"], "status": row["status"]})
 
+    names = [name.strip() for name in COLUMNS.split(",")]
+    placeholders = ",".join("?" for _ in names)
     try:
         with closing(connect(db_path)) as connection, connection:
             connection.execute(
-                f"INSERT OR REPLACE INTO runs ({COLUMNS}) VALUES "
-                "(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    row["id"],
-                    row["doc_name"],
-                    row["created_at"],
-                    row["status"],
-                    row["words"],
-                    row["chunks"],
-                    row["outputs_count"],
-                    row["avg_score"],
-                    row["cost_inr"],
-                    row["tokens_in"],
-                    row["tokens_out"],
-                    row["duration_ms"],
-                    row["depth"],
-                    row["payload"],
-                ),
+                f"INSERT OR REPLACE INTO runs ({COLUMNS}) VALUES ({placeholders})",
+                tuple(row[name] for name in names),
             )
     except sqlite3.Error:
         # A broken local database is a real problem, so report it to the caller.
@@ -115,13 +115,8 @@ def push_to_supabase(record: dict) -> bool:
         return False
 
 
-def to_row(record: dict) -> dict:
-    """Flatten a run record into the columns of the runs table.
-
-    The full record goes into "payload" as JSON, so nothing is ever lost, and
-    the scalar columns exist so that Power BI and SQL can group and average
-    without parsing JSON.
-    """
+def to_row(record: dict, user_id: str | None = None) -> dict:
+    """Flatten a run record into the columns of the runs table."""
     scores = [
         item["score"]
         for item in record.get("outputs", {}).values()
@@ -142,16 +137,22 @@ def to_row(record: dict) -> dict:
         "duration_ms": int(record.get("duration_ms", 0)),
         "depth": record.get("plan", {}).get("depth", ""),
         "payload": json.dumps(record, ensure_ascii=False),
+        "user_id": user_id,
+        "outputs": json.dumps(sorted(record.get("outputs", {})), ensure_ascii=False),
     }
 
 
-def list_runs(limit: int = 50, db_path: Path | None = None) -> list[dict]:
+def list_runs(
+    limit: int = 50, db_path: Path | None = None, user_id: str | None = None
+) -> list[dict]:
     """The most recent runs, newest first, without the payload."""
+    where, params = ("WHERE user_id = ?", [user_id]) if user_id else ("", [])
     with closing(connect(db_path)) as connection:
         rows = connection.execute(
             "SELECT id, doc_name, created_at, status, words, outputs_count, avg_score, "
-            "cost_inr, duration_ms, depth FROM runs ORDER BY created_at DESC LIMIT ?",
-            (limit,),
+            f"cost_inr, duration_ms, depth, user_id FROM runs {where} "
+            "ORDER BY created_at DESC LIMIT ?",
+            (*params, limit),
         ).fetchall()
     return [dict(row) for row in rows]
 
@@ -167,13 +168,15 @@ def get_run(run_id: str, db_path: Path | None = None) -> dict | None:
     return json.loads(row["payload"])
 
 
-def runs_as_csv(db_path: Path | None = None) -> str:
-    """Every run as CSV text, ready for Power BI's Get Data > Text/CSV."""
+def runs_as_csv(db_path: Path | None = None, user_id: str | None = None) -> str:
+    """Every run as CSV text. Pass user_id to export one account's runs."""
+    where, params = ("WHERE user_id = ?", (user_id,)) if user_id else ("", ())
     with closing(connect(db_path)) as connection:
         rows = connection.execute(
             "SELECT id, doc_name, created_at, status, words, chunks, outputs_count, "
-            "avg_score, cost_inr, tokens_in, tokens_out, duration_ms, depth "
-            "FROM runs ORDER BY created_at"
+            f"avg_score, cost_inr, tokens_in, tokens_out, duration_ms, depth FROM runs {where} "
+            "ORDER BY created_at",
+            params,
         ).fetchall()
 
     headers = [
@@ -204,17 +207,127 @@ def runs_as_csv(db_path: Path | None = None) -> str:
     return "\n".join(lines) + "\n"
 
 
-def stats(db_path: Path | None = None) -> dict:
+def stats(db_path: Path | None = None, user_id: str | None = None) -> dict:
     """The four numbers the app header and the history tab show."""
+    where, params = ("WHERE user_id = ?", (user_id,)) if user_id else ("", ())
     with closing(connect(db_path)) as connection:
         row = connection.execute(
             "SELECT COUNT(*) AS runs, COALESCE(SUM(outputs_count),0) AS outputs, "
             "COALESCE(AVG(avg_score),0) AS score, COALESCE(SUM(cost_inr),0) AS cost "
-            "FROM runs"
+            f"FROM runs {where}",
+            params,
         ).fetchone()
     return {
         "runs": row["runs"],
         "outputs": row["outputs"],
         "avg_score": round(row["score"], 2),
         "cost_inr": round(row["cost"], 4),
+    }
+
+
+def _table_exists(connection: sqlite3.Connection, name: str) -> bool:
+    row = connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
+    ).fetchone()
+    return row is not None
+
+
+def usage_by_output(db_path: Path | None = None) -> list[dict]:
+    """How many runs asked for each output type, most used first."""
+    counts: dict[str, int] = {}
+    with closing(connect(db_path)) as connection:
+        rows = connection.execute("SELECT outputs FROM runs").fetchall()
+    for row in rows:
+        try:
+            names = json.loads(row["outputs"] or "[]")
+        except ValueError:
+            continue
+        for name in names:
+            counts[name] = counts.get(name, 0) + 1
+    return [
+        {"output": name, "runs": count}
+        for name, count in sorted(counts.items(), key=lambda item: -item[1])
+    ]
+
+
+def cost_by_day(db_path: Path | None = None) -> list[dict]:
+    """Runs and cost per day, oldest first."""
+    with closing(connect(db_path)) as connection:
+        rows = connection.execute(
+            "SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS runs, "
+            "SUM(cost_inr) AS cost FROM runs GROUP BY day ORDER BY day"
+        ).fetchall()
+    return [
+        {"day": row["day"], "runs": row["runs"], "cost": round(row["cost"] or 0, 4)}
+        for row in rows
+    ]
+
+
+def status_counts(db_path: Path | None = None) -> list[dict]:
+    """How many runs ended ok, partial or failed."""
+    with closing(connect(db_path)) as connection:
+        rows = connection.execute(
+            "SELECT status, COUNT(*) AS runs FROM runs GROUP BY status ORDER BY runs DESC"
+        ).fetchall()
+    return [{"status": row["status"], "runs": row["runs"]} for row in rows]
+
+
+def top_documents(limit: int = 10, db_path: Path | None = None) -> list[dict]:
+    """The documents that were run most often."""
+    with closing(connect(db_path)) as connection:
+        rows = connection.execute(
+            "SELECT doc_name, COUNT(*) AS runs, SUM(cost_inr) AS cost FROM runs "
+            "GROUP BY doc_name ORDER BY runs DESC, doc_name LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return [
+        {"document": row["doc_name"], "runs": row["runs"], "cost": round(row["cost"] or 0, 4)}
+        for row in rows
+    ]
+
+
+def per_user(db_path: Path | None = None) -> list[dict]:
+    """Every account with its run count and spend."""
+    with closing(connect(db_path)) as connection:
+        if not _table_exists(connection, "users"):
+            return []
+        rows = connection.execute(
+            "SELECT u.name AS name, u.email AS email, u.is_admin AS is_admin, "
+            "COUNT(r.id) AS runs, COALESCE(SUM(r.cost_inr), 0) AS cost, "
+            "MAX(r.created_at) AS last_run "
+            "FROM users u LEFT JOIN runs r ON r.user_id = u.id "
+            "GROUP BY u.id ORDER BY runs DESC, u.email"
+        ).fetchall()
+    return [
+        {
+            "name": row["name"] or "-",
+            "email": row["email"],
+            "admin": bool(row["is_admin"]),
+            "runs": row["runs"],
+            "cost": round(row["cost"] or 0, 4),
+            "last_run": (row["last_run"] or "")[:16].replace("T", " "),
+        }
+        for row in rows
+    ]
+
+
+def count_users(db_path: Path | None = None) -> int:
+    with closing(connect(db_path)) as connection:
+        if not _table_exists(connection, "users"):
+            return 0
+        return connection.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]
+
+
+def admin_overview(db_path: Path | None = None) -> dict:
+    """Everything the admin tab shows, in one call."""
+    totals = stats(db_path=db_path)
+    return {
+        "totals": totals,
+        "users": count_users(db_path=db_path),
+        "by_output": usage_by_output(db_path=db_path),
+        "by_day": cost_by_day(db_path=db_path),
+        "by_status": status_counts(db_path=db_path),
+        "top_documents": top_documents(db_path=db_path),
+        "per_user": per_user(db_path=db_path),
+        "recent": list_runs(limit=25, db_path=db_path),
     }

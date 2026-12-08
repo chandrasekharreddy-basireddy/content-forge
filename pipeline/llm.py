@@ -285,7 +285,7 @@ def split_for_translation(text: str, limit: int) -> list[str]:
 
 
 def _sentences(paragraph: str) -> list[str]:
-    """A deliberately simple sentence splitter: enough for prose, no NLP."""
+    """A simple sentence splitter: enough for prose, no NLP."""
     out: list[str] = []
     current = ""
     for char in paragraph:

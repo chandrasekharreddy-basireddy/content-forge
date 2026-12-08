@@ -1,18 +1,19 @@
-"""The Streamlit app: upload, run, preview, download and history.
+"""Content Forge: log in, transform a document, keep a history.
 
 Run it with:  streamlit run app.py
 
-There is no model logic in this file. Everything it needs comes from pipeline/;
-start at pipeline/runner.py to see the workflow itself.
+Accounts, history and the admin dashboard are all stored in SQLite through
+pipeline/auth.py and pipeline/store.py. No model logic lives in this file.
 """
 
 import json
 
+import pandas as pd
 import streamlit as st
 
-from pipeline import config, exports, ingest, runner, schemas, store
+from pipeline import auth, config, exports, ingest, runner, schemas, store
 
-st.set_page_config(page_title="Content Forge", page_icon="🔨", layout="wide")
+st.set_page_config(page_title="Content Forge", page_icon="📄", layout="wide")
 
 OUTPUT_CHOICES = [name for name in schemas.OUTPUT_SPECS if name != "translation"]
 LANGUAGES = {
@@ -31,36 +32,120 @@ LANGUAGES = {
 
 @st.cache_data(show_spinner=False)
 def read_upload(name: str, data: bytes) -> str:
-    """Parse the upload once.
-
-    Streamlit reruns this script on every widget click, and re-reading a large
-    PDF each time makes the page feel broken.
-    """
+    """Parse the upload once instead of on every rerun."""
     return ingest.read_document(name, data)
 
 
 def main() -> None:
+    if "user" not in st.session_state:
+        st.session_state["user"] = None
+        # One admin account comes from the settings, if they are set.
+        auth.ensure_admin()
+
+    if st.session_state["user"] is None:
+        auth_screen()
+    else:
+        app_screen()
+
+
+# --- accounts ---------------------------------------------------------------
+
+
+def auth_screen() -> None:
     st.title("Content Forge")
-    st.caption("One document in. Summaries, quizzes, flashcards, reports and slides out.")
+    st.caption("Turn one document into a summary, a quiz, flashcards, a report or slides.")
+
+    login_tab, signup_tab = st.tabs(["Log in", "Create account"])
+
+    with login_tab:
+        login_form()
+
+    with signup_tab:
+        signup_form()
+
+
+def login_form() -> None:
+    with st.form("login"):
+        email = st.text_input("Email")
+        password = st.text_input("Password", type="password")
+        submitted = st.form_submit_button("Log in", type="primary")
+
+    if not submitted:
+        return
+
+    user = auth.authenticate(email, password)
+    if user is None:
+        st.error("Wrong email or password.")
+        return
+
+    st.session_state["user"] = user
+    st.rerun()
+
+
+def signup_form() -> None:
+    with st.form("signup"):
+        name = st.text_input("Name")
+        email = st.text_input("Email")
+        password = st.text_input("Password", type="password", help="At least 8 characters.")
+        confirm = st.text_input("Confirm password", type="password")
+        submitted = st.form_submit_button("Create account", type="primary")
+
+    if not submitted:
+        return
+
+    if password != confirm:
+        st.error("The two passwords do not match.")
+        return
+
+    user, error = auth.create_user(email, password, name)
+    if error:
+        st.error(error)
+        return
+
+    st.session_state["user"] = user
+    st.rerun()
+
+
+def log_out() -> None:
+    for key in ("user", "last_run", "last_doc"):
+        st.session_state.pop(key, None)
+
+
+# --- signed in --------------------------------------------------------------
+
+
+def app_screen() -> None:
+    user = st.session_state["user"]
+
+    with st.sidebar:
+        st.markdown(f"**{user['name'] or user['email']}**")
+        st.caption(user["email"] + (" - admin" if user["is_admin"] else ""))
+        if st.button("Log out"):
+            log_out()
+            st.rerun()
+
+    st.title("Content Forge")
 
     if not config.has_api_key():
         st.warning(
-            "No Sarvam key found. Copy .env.example to .env and set "
-            "SARVAM_API_KEY, then restart the app.",
+            "No Sarvam key found. Add SARVAM_API_KEY to .env locally, or to the "
+            "app secrets when hosted.",
             icon="🔑",
         )
 
-    tab_build, tab_history = st.tabs(["Build", "History"])
+    names = ["Build", "History"] + (["Admin"] if user["is_admin"] else [])
+    tabs = st.tabs(names)
 
-    with tab_build:
-        build_tab()
+    with tabs[0]:
+        build_tab(user)
+    with tabs[1]:
+        history_tab(user)
+    if user["is_admin"]:
+        with tabs[2]:
+            admin_tab()
 
-    with tab_history:
-        history_tab()
 
-
-def build_tab() -> None:
-    """Upload, configure, run, download."""
+def build_tab(user: dict) -> None:
     left, right = st.columns([3, 2])
 
     with left:
@@ -82,18 +167,13 @@ def build_tab() -> None:
         )
         translate = st.checkbox("Also translate the summary", value=False)
         language = st.selectbox(
-            "Language",
-            options=list(LANGUAGES),
-            index=0,
-            disabled=not translate,
+            "Language", options=list(LANGUAGES), index=0, disabled=not translate
         )
 
     if uploaded is None:
         st.info("Upload a PDF, DOCX, TXT or MD file to begin.", icon="📄")
         return
 
-    # A new file means the old results are about a different document. Clear
-    # them, or the page shows document A's quiz under document B's name.
     if st.session_state.get("last_doc") not in (None, uploaded.name):
         st.session_state.pop("last_run", None)
         st.session_state.pop("last_doc", None)
@@ -116,7 +196,7 @@ def build_tab() -> None:
         st.text(text[:2000] + ("..." if len(text) > 2000 else ""))
 
     if st.button("Transform", type="primary", disabled=not chosen):
-        result = run_pipeline(uploaded.name, text, chosen, translate, language)
+        result = run_pipeline(user, uploaded.name, text, chosen, translate, language)
         if result:
             st.session_state["last_run"] = result
             st.session_state["last_doc"] = uploaded.name
@@ -125,8 +205,7 @@ def build_tab() -> None:
         show_result(st.session_state["last_run"], st.session_state.get("last_doc", ""))
 
 
-def run_pipeline(doc_name, text, chosen, translate, language) -> dict | None:
-    """Run the pipeline with live progress, then save the run."""
+def run_pipeline(user, doc_name, text, chosen, translate, language) -> dict | None:
     progress = st.status("Starting...", expanded=True)
     lines: list[str] = []
 
@@ -143,14 +222,14 @@ def run_pipeline(doc_name, text, chosen, translate, language) -> dict | None:
             translate_to=LANGUAGES[language] if translate else None,
             on_event=on_event,
         )
-    except Exception as exc:  # noqa: BLE001 - the UI must never show a stack trace
+    except Exception as exc:  # noqa: BLE001 - the page must not show a stack trace
         progress.update(label="Failed", state="error")
         st.error(f"The run failed: {exc}")
         return None
 
-    saved = store.save_run(result)
-    if not saved:
-        st.warning("The run finished but could not be saved to the local database.")
+    if not store.save_run(result, user_id=user["id"]):
+        st.warning("The run finished but could not be saved to the history.")
+
     progress.update(
         label=f"Done - {result['status']} - ₹{result['usage']['cost_inr']:.4f}",
         state="complete" if result["status"] == "ok" else "error",
@@ -160,7 +239,6 @@ def run_pipeline(doc_name, text, chosen, translate, language) -> dict | None:
 
 
 def show_result(result: dict, doc_name: str) -> None:
-    """Metrics, then one expander per output with download buttons."""
     st.divider()
 
     scores = [
@@ -169,7 +247,9 @@ def show_result(result: dict, doc_name: str) -> None:
     a, b, c, d = st.columns(4)
     a.metric("Status", result["status"])
     b.metric("Average score", f"{sum(scores) / len(scores):.1f} / 5" if scores else "-")
-    c.metric("Tokens", f"{result['usage']['prompt_tokens'] + result['usage']['completion_tokens']:,}")
+    c.metric(
+        "Tokens", f"{result['usage']['prompt_tokens'] + result['usage']['completion_tokens']:,}"
+    )
     d.metric("Cost", f"₹{result['usage']['cost_inr']:.4f}")
 
     st.caption(
@@ -180,12 +260,9 @@ def show_result(result: dict, doc_name: str) -> None:
 
     for name, item in result["outputs"].items():
         label = schemas.spec(name)["label"]
-        badge = {
-            "ok": "✅",
-            "flagged": "⚠️",
-            "unverified": "❔",
-            "failed": "❌",
-        }.get(item["status"], "")
+        badge = {"ok": "✅", "flagged": "⚠️", "unverified": "❔", "failed": "❌"}.get(
+            item["status"], ""
+        )
         heading = f"{badge} {label}"
         if item["score"] is not None:
             heading += f" - {item['score']}/5"
@@ -216,7 +293,7 @@ def show_result(result: dict, doc_name: str) -> None:
                 st.error(translation.get("error") or "translation failed")
 
     with st.expander("🔍 Trace - what each agent did"):
-        st.dataframe(result["trace"], use_container_width=True)
+        st.dataframe(result["trace"])
         st.download_button(
             "Download trace as JSON",
             json.dumps(result["trace"], indent=2),
@@ -225,7 +302,6 @@ def show_result(result: dict, doc_name: str) -> None:
 
 
 def preview(name: str, obj: dict) -> None:
-    """A human-readable view of one output. No exports involved."""
     if name == "summary":
         st.write(obj.get("summary", ""))
         for bullet in obj.get("bullets", []):
@@ -266,7 +342,6 @@ def preview(name: str, obj: dict) -> None:
 
 
 def downloads(name: str, obj: dict, doc_name: str) -> None:
-    """One download button per format, side by side."""
     formats = exports.formats_for(name)
     columns = st.columns(len(formats))
     for column, fmt in zip(columns, formats, strict=True):
@@ -277,35 +352,95 @@ def downloads(name: str, obj: dict, doc_name: str) -> None:
             file_name=filename,
             mime=mime,
             key=f"{name}-{fmt}",
-            use_container_width=True,
         )
 
 
-def history_tab() -> None:
-    """Past runs, and the CSV that feeds the Power BI dashboard."""
-    runs = store.list_runs(limit=100)
+def history_tab(user: dict) -> None:
+    runs = store.list_runs(limit=100, user_id=user["id"])
 
     if not runs:
         st.info("No runs yet. Build one on the Build tab.")
         return
 
-    summary = store.stats()
+    summary = store.stats(user_id=user["id"])
     a, b, c, d = st.columns(4)
-    a.metric("Runs", summary["runs"])
+    a.metric("Your runs", summary["runs"])
     b.metric("Outputs produced", summary["outputs"])
     c.metric("Average score", f"{summary['avg_score']} / 5")
     d.metric("Total cost", f"₹{summary['cost_inr']:.4f}")
 
-    st.dataframe(runs, use_container_width=True)
+    st.dataframe(runs)
 
     st.download_button(
-        "Download runs as CSV",
-        store.runs_as_csv(),
-        file_name="content_forge_runs.csv",
+        "Download your runs as CSV",
+        store.runs_as_csv(user_id=user["id"]),
+        file_name="my_runs.csv",
         mime="text/csv",
     )
 
-    st.caption("Every row here is one pipeline run.")
+
+# --- admin ------------------------------------------------------------------
+
+
+def admin_tab() -> None:
+    overview = store.admin_overview()
+    totals = overview["totals"]
+
+    a, b, c, d = st.columns(4)
+    a.metric("Accounts", overview["users"])
+    b.metric("Runs", totals["runs"])
+    c.metric("Outputs produced", totals["outputs"])
+    d.metric("Total cost", f"₹{totals['cost_inr']:.4f}")
+
+    if not totals["runs"]:
+        st.info("No runs yet. The charts fill up once people use the app.")
+        accounts = pd.DataFrame(overview["per_user"])
+        if not accounts.empty:
+            st.subheader("Accounts")
+            st.dataframe(accounts)
+        return
+
+    st.subheader("What people generate most")
+    by_output = pd.DataFrame(overview["by_output"])
+    if not by_output.empty:
+        by_output["output"] = by_output["output"].map(
+            lambda name: schemas.OUTPUT_SPECS.get(name, {}).get("label", name)
+        )
+        st.bar_chart(by_output, x="output", y="runs", height=260)
+        st.dataframe(by_output)
+
+    st.subheader("Cost per day")
+    by_day = pd.DataFrame(overview["by_day"])
+    if not by_day.empty:
+        st.bar_chart(by_day, x="day", y="cost", height=260)
+
+    left, right = st.columns(2)
+    with left:
+        st.subheader("How runs ended")
+        st.dataframe(pd.DataFrame(overview["by_status"]))
+    with right:
+        st.subheader("Most used documents")
+        documents = pd.DataFrame(overview["top_documents"])
+        if documents.empty:
+            st.caption("Nothing yet.")
+        else:
+            st.dataframe(documents)
+
+    st.subheader("Accounts")
+    accounts = pd.DataFrame(overview["per_user"])
+    if accounts.empty:
+        st.caption("No accounts yet.")
+    else:
+        st.dataframe(accounts)
+
+    st.subheader("Recent runs, all users")
+    st.dataframe(pd.DataFrame(overview["recent"]))
+    st.download_button(
+        "Download every run as CSV",
+        store.runs_as_csv(),
+        file_name="all_runs.csv",
+        mime="text/csv",
+    )
 
 
 if __name__ == "__main__":

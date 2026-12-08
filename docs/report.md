@@ -51,11 +51,12 @@ The objective was to build a platform that:
 
 ## 2. Scope
 
-In scope: document upload, text extraction, fact extraction, planning, five
-content outputs, translation, export to five file formats, a run history, and a
-step-by-step trace of every run.
+In scope: accounts with per-user history, document upload, text extraction,
+fact extraction, planning, five content outputs, translation, export to five
+file formats, an admin view of usage and cost, and a step-by-step trace of every
+run.
 
-Out of scope: OCR for scanned PDFs, multi-user accounts, a paid billing model,
+Out of scope: OCR for scanned PDFs, password reset by email, a paid billing model,
 and training or fine-tuning any model. The app uses a hosted model through its
 API and does not store user documents anywhere except the local SQLite log.
 
@@ -145,6 +146,7 @@ defect naming it, whatever the model decided.
 | Application | Streamlit | upload, progress, downloads and history in one file |
 | Prompts | YAML + PyYAML | editable and diffable outside the code |
 | Storage | SQLite, optional Supabase mirror | works offline; syncs when configured |
+| Accounts | SQLite + PBKDF2-SHA256 | no external auth service needed for a course project |
 | Exports | python-docx, python-pptx, csv, json | real files, not text dumps |
 | Testing | pytest, 131 offline tests | no network, no API key needed |
 | CI | GitHub Actions | lint and tests on Python 3.11 and 3.12 |
@@ -153,6 +155,8 @@ defect naming it, whatever the model decided.
 
 | Feature | Where |
 |---|---|
+| Sign up, log in, log out, per-user history | `pipeline/auth.py`, `app.py` |
+| Admin view: usage by output type, cost, accounts | `pipeline/store.py`, `app.py` |
 | Upload and text extraction for PDF, DOCX, TXT, MD | `pipeline/ingest.py`, `app.py` |
 | Five content outputs plus translation | `pipeline/agents.py`, `prompts/write.yaml` |
 | Critic loop with named defects and at most two repairs | `pipeline/runner.py` |
@@ -166,7 +170,26 @@ defect naming it, whatever the model decided.
 | Fake model, so the whole pipeline runs offline | `tests/fakes.py` |
 | Evaluation harness: ROUGE-L and an LLM judge | `evals/` |
 
-## 7. Evaluation
+## 7. Accounts and the admin view
+
+The app opens on a login screen with a Log in tab and a Create account tab. An
+account is a name, an email and a password of at least eight characters.
+Passwords are hashed with PBKDF2-SHA256 and a per-user salt, so the database
+never holds a readable password, and the hash is compared in constant time.
+
+Every run is stored with the id of the account that made it. The History tab
+queries only that account's rows, and its CSV export is filtered the same way,
+so one user cannot see another's documents.
+
+An admin account is created from `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the
+settings the first time the app starts. It gets a third tab with the totals
+(accounts, runs, outputs, cost), a chart of which output types are requested
+most, cost per day, how runs ended, the most used documents, a table of every
+account with its run count and spend, and the recent runs from all users. The
+aggregates are plain SQL against the runs table, with the output names read from
+a small JSON column written at save time.
+
+## 8. Evaluation
 
 `evals/` holds eleven test documents, each with a reference summary. Eight are
 Wikipedia articles (CC BY-SA 4.0) trimmed to about 1,300 words, and three are
@@ -185,13 +208,13 @@ shape" rather than "how good".
 
 What the build did establish, and what can be checked without a key:
 
-- 131 tests pass offline and lint is clean, on Python 3.11 and 3.12.
+- 154 tests pass offline and lint is clean, on Python 3.11 and 3.12.
 - The pipeline produces a complete run on the fake model, including the repair
   loop, the trace and the exports.
 - The number check rejects a draft that contains a figure the source does not
   contain, and the length check rejects a 320-word summary.
 
-## 8. Implementation notes
+## 9. Implementation notes
 
 About 3,000 lines of Python across eleven pipeline modules plus the app, 131
 tests, and CI on two Python versions. Two files are worth reading first: `pipeline/runner.py` for the
@@ -204,7 +227,7 @@ it obvious during development that the repair loop, not the writing, is where
 most of the money goes: a draft that needs two repairs costs three times as much
 as one that passes first time.
 
-## 9. Limitations and future work
+## 10. Limitations and future work
 
 - **Scanned PDFs.** There is no OCR. A PDF without a text layer is rejected with
   a message rather than producing an empty run.
@@ -218,14 +241,15 @@ as one that passes first time.
   the judge would reduce the chance of both agreeing on the same mistake.
 - **No caching.** Running the same document twice pays twice. Hashing the input
   and storing the outputs would fix that, and it is the first thing to add.
-- **History is per instance.** On a hosted instance the SQLite file is wiped on
-  restart, which is why the Supabase mirror exists.
+- **Accounts live in SQLite.** On a hosted instance the file is wiped on restart,
+  so accounts and history are lost with it. A real deployment would move accounts
+  to a managed auth service; the Supabase mirror exists for the run log only.
 
 Future work, in the order it would be worth doing: response caching, a second
 model as critic, a proper multi-lingual evaluation set, and a per-user quota so
 the app can be shared without sharing one API key.
 
-## 10. Running the project
+## 11. Running the project
 
 ```bash
 pip install -r requirements.txt

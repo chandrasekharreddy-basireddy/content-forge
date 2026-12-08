@@ -226,3 +226,14 @@ def test_a_one_question_quiz_is_a_defect():
 def test_twenty_flashcards_is_a_defect():
     draft = {"cards": [{"front": f"f{i}", "back": f"b{i}"} for i in range(20)]}
     assert any("cut it to eight" in defect for defect in checks.length_defects("flashcards", draft))
+
+
+def test_a_one_slide_deck_is_a_length_defect():
+    draft = {"slides": [{"title": "Only", "bullets": ["one"], "notes": "n"}]}
+    defects = checks.length_defects("slides", draft)
+    assert any("only 1 slides" in defect for defect in defects)
+
+
+def test_a_three_slide_deck_passes_the_length_check():
+    draft = {"slides": [{"title": t, "bullets": ["one"], "notes": "n"} for t in "abc"]}
+    assert checks.length_defects("slides", draft) == []

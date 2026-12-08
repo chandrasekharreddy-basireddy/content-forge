@@ -186,6 +186,14 @@ def length_defects(output: str, draft) -> list[str]:
                     f"there are {len(questions)} questions; eight is the deep setting"
                 )
 
+    elif output == "slides":
+        slides = draft.get("slides")
+        if isinstance(slides, list) and len(slides) < 3:
+            defects.append(
+                f"there are only {len(slides)} slides; a deck needs a title slide "
+                "and at least two content slides"
+            )
+
     elif output == "flashcards":
         cards = draft.get("cards")
         if isinstance(cards, list):

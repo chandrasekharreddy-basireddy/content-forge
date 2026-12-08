@@ -30,12 +30,16 @@ system: |
 
   STEP 3 - broken shape. A quiz question without exactly four options, an empty
   field, a bullet list where the output type asks for prose, a field the output
-  type does not define, a slide with one bullet:
+  type does not define:
       score = 3, verdict = "revise".
 
-  STEP 4 - everything else. Padding, a bullet that repeats the one above it, a
-  takeaway that says nothing, a summary that misses the document's main claim:
+  STEP 4 - everything else. Padding, a content slide with one bullet, a bullet
+  that repeats the one above it, a takeaway that says nothing, a summary that
+  misses the document's main claim:
       score = 4, verdict = "revise".
+
+  A title slide with a single bullet is correct, not a defect: the writer is
+  told to make the first slide a title with one line naming the source.
 
   Only when all four steps come back clean is the score 5 and the verdict
   "pass". A 5 means you looked and found nothing, not that nothing jumped out.

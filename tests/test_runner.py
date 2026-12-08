@@ -332,3 +332,22 @@ def test_an_empty_extraction_is_retried_once(sample_text):
     assert any("empty first time" in note for note in notes)
     assert any("3 facts" in note for note in notes)
     assert record["outputs"]["summary"]["status"] == "ok"
+
+
+def test_a_usable_draft_ships_flagged_instead_of_failing(sample_text):
+    """A draft the exporter can use must not become an empty result screen.
+
+    The model kept returning a slide with no bullets, which fails the shape
+    check but is still a file we can write, so it ships flagged with the defect
+    named rather than as a failed output.
+    """
+
+    def call(messages, **kwargs):
+        return ('{"slides": [{"title": "T", "bullets": [], "notes": "n"}]}', {})
+
+    record = runner.run("pilot.txt", sample_text, outputs=["slides"], call=call)
+    item = record["outputs"]["slides"]
+    assert item["status"] == "flagged"
+    assert item["object"] is not None
+    assert item["defects"]
+    assert record["status"] == "partial"

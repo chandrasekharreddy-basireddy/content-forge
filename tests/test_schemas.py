@@ -42,12 +42,14 @@ def test_missing_key_is_named():
     assert "key_terms" in " ".join(problems)
 
 
-def test_too_few_bullets_is_a_problem():
+def test_an_empty_bullet_list_is_a_problem():
+    # Shape only: two bullets instead of five is the critic's business, an
+    # empty list is not exportable.
     payload = good_summary()
-    payload["bullets"] = ["Only one."]
+    payload["bullets"] = []
     ok, problems = schemas.validate("summary", payload)
     assert not ok
-    assert "at least 3" in " ".join(problems)
+    assert "at least 1" in " ".join(problems)
 
 
 def test_empty_bullet_is_a_problem():
@@ -117,8 +119,15 @@ def test_flashcards_and_slides_validate():
     assert schemas.validate("slides", slides)[0]
 
 
-def test_a_slide_with_one_bullet_is_flagged():
+def test_a_title_slide_with_one_bullet_is_valid():
+    # The writer is told the first slide is a title with one line naming the
+    # source, so one bullet has to pass the validator.
     slides = {"slides": [{"title": "One", "bullets": ["only"], "notes": "n"}]}
+    assert schemas.validate("slides", slides)[0]
+
+
+def test_a_slide_with_no_bullets_is_a_problem():
+    slides = {"slides": [{"title": "One", "bullets": [], "notes": "n"}]}
     ok, problems = schemas.validate("slides", slides)
     assert not ok
-    assert "at least 2" in " ".join(problems)
+    assert "at least 1" in " ".join(problems)

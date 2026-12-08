@@ -315,8 +315,18 @@ def _produce(output: str, context: str, evidence: str, depth: str, call, record,
         if rounds >= config.MAX_REPAIRS:
             emit(output, f"{output}: stopping after {rounds} repairs")
             if best is None:
-                # Every round failed our own shape check, so there is no valid
-                # object to ship: the export layer cannot use it.
+                if schemas.usable(output, draft):
+                    # Usable but below the bar. Ship it with the defects named
+                    # rather than showing the user an empty screen.
+                    return {
+                        "object": draft,
+                        "score": None,
+                        "defects": defects,
+                        "rounds": rounds,
+                        "status": "flagged",
+                        "error": "below the quality bar after repairs; review before use",
+                    }
+                # A missing key or a wrong type: the export layer cannot use it.
                 return _failed(
                     output,
                     "the model never returned a valid " + output

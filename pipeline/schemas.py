@@ -205,8 +205,8 @@ def validate(name: str, obj) -> tuple[bool, list[str]]:
         return False, problems
 
     if name == "summary":
-        problems += _check_list(obj, "bullets", minimum=3)
-        problems += _check_list(obj, "key_terms", minimum=2)
+        problems += _check_list(obj, "bullets", minimum=1)
+        problems += _check_list(obj, "key_terms", minimum=1)
         if not str(obj.get("summary", "")).strip():
             problems.append("summary is empty")
 
@@ -268,13 +268,53 @@ def validate(name: str, obj) -> tuple[bool, list[str]]:
                 if not isinstance(slide, dict):
                     problems.append(f"slides[{i}] is not an object")
                     continue
-                problems += _check_list(slide, "bullets", minimum=2, where=f"slides[{i}]")
+                problems += _check_list(slide, "bullets", minimum=1, where=f"slides[{i}]")
 
     elif name == "translation":
         if not str(obj.get("text", "")).strip():
             problems.append("translated text is empty")
 
     return (len(problems) == 0), problems
+
+
+def usable(name: str, obj) -> bool:
+    """Can the export layer work with this object at all?
+
+    A missing key or a string where a list belongs makes a file impossible, and
+    that is fatal. Thin content - two bullets instead of five, a title slide
+    with one line - is not: it ships marked "flagged" with the defects listed,
+    because a draft a student can read beats an empty screen.
+    """
+    if not isinstance(obj, dict):
+        return False
+    if any(key not in obj for key in spec(name)["required"]):
+        return False
+
+    if name == "summary":
+        return (
+            isinstance(obj.get("summary"), str)
+            and isinstance(obj.get("bullets"), list)
+            and isinstance(obj.get("key_terms"), list)
+        )
+    if name == "quiz":
+        questions = obj.get("questions")
+        return isinstance(questions, list) and all(
+            isinstance(q, dict) and isinstance(q.get("options"), list) for q in questions
+        )
+    if name == "flashcards":
+        cards = obj.get("cards")
+        return isinstance(cards, list) and all(isinstance(card, dict) for card in cards)
+    if name == "report":
+        sections = obj.get("sections")
+        return isinstance(sections, list) and all(
+            isinstance(s, dict) and isinstance(s.get("body"), str) for s in sections
+        )
+    if name == "slides":
+        slides = obj.get("slides")
+        return isinstance(slides, list) and all(
+            isinstance(s, dict) and isinstance(s.get("bullets"), list) for s in slides
+        )
+    return True
 
 
 def _check_list(obj: dict, key: str, minimum: int, where: str = "") -> list[str]:

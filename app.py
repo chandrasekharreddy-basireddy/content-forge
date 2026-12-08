@@ -82,6 +82,14 @@ def auth_screen() -> None:
 
     if st.session_state.get("admin_error"):
         st.error(st.session_state["admin_error"])
+    elif config.ADMIN_EMAIL and auth.get_user_by_email(config.ADMIN_EMAIL) is None:
+        # The address is set but no account exists, so the settings are not
+        # taking effect: usually a missing ADMIN_PASSWORD, or no reboot yet.
+        st.warning(
+            "An admin account is configured but does not exist yet. Check that "
+            "ADMIN_EMAIL and ADMIN_PASSWORD are both in the app secrets and that "
+            "the app has been rebooted."
+        )
 
     login_tab, signup_tab = st.tabs(["Log in", "Create account"])
 

@@ -146,6 +146,15 @@ def get_user(user_id: str, db_path: Path | None = None) -> dict | None:
     return _row_to_user(row) if row else None
 
 
+def get_user_by_email(email: str, db_path: Path | None = None) -> dict | None:
+    """The account for an address, or None."""
+    with closing(connect(db_path)) as connection:
+        row = connection.execute(
+            "SELECT * FROM users WHERE email = ?", (clean_email(email),)
+        ).fetchone()
+    return _row_to_user(row) if row else None
+
+
 def list_users(db_path: Path | None = None) -> list[dict]:
     with closing(connect(db_path)) as connection:
         rows = connection.execute(

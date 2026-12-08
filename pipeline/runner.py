@@ -264,7 +264,24 @@ def _produce(output: str, context: str, evidence: str, depth: str, call, record,
         )
         record(output, schemas.spec(output)["model"], _ms(step_started), usage, "first draft")
     except Exception as exc:  # noqa: BLE001 - a bad step must not end the run
-        return _failed(output, f"writer failed: {exc}")
+        # A malformed reply is usually a reply that was too long to finish.
+        # Ask once more, briefly, before giving up on the output.
+        try:
+            draft, usage = agents.write(
+                output=output,
+                chunk=context,
+                part=1,
+                parts=1,
+                depth="short",
+                feedback=(
+                    "- Your last reply was not valid JSON. Return JSON only, and keep "
+                    "it short: fewer items, one sentence per field."
+                ),
+                call=call,
+            )
+            record(output, schemas.spec(output)["model"], _ms(step_started), usage, "retry")
+        except Exception:  # noqa: BLE001
+            return _failed(output, f"writer failed: {exc}")
 
     while True:
         # Our own shape check runs first: a draft that breaks the schema cannot

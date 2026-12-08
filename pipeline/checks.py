@@ -25,12 +25,12 @@ SUFFIX = {
 
 def numbers_in(text: str) -> set[str]:
     """Every number in a piece of text, normalised so 2,245 and 2245 match."""
-    return {cleaned for cleaned, _value, _suffix in _scan(text)}
+    return {item[0] for item in _scan(text)}
 
 
-def _scan(text: str) -> list[tuple[str, float, bool]]:
-    """(as written, value, had a magnitude suffix) for every number in text."""
-    found: list[tuple[str, float, bool]] = []
+def _scan(text: str) -> list[tuple[str, float, bool, str]]:
+    """(as written, value, had a magnitude suffix, raw) for every number."""
+    found: list[tuple[str, float, bool, str]] = []
     for match in NUMBER.finditer(text or ""):
         raw = match.group(1)
         suffix = (match.group(2) or "").lower()
@@ -43,11 +43,11 @@ def _scan(text: str) -> list[tuple[str, float, bool]]:
             continue
         if suffix in SUFFIX:
             value *= SUFFIX[suffix]
-        found.append((cleaned, value, bool(suffix)))
+        found.append((cleaned, value, bool(suffix), raw))
     return found
 
 
-def _appears(draft: tuple[str, float, bool], source: list[tuple[str, float, bool]]) -> bool:
+def _appears(draft: tuple, source: list[tuple]) -> bool:
     """Is this draft number present in the source?
 
     Written exactly, it must appear exactly. Written in a different form -
@@ -57,15 +57,24 @@ def _appears(draft: tuple[str, float, bool], source: list[tuple[str, float, bool
     thousand: for small integers one percent is noise, and a draft that says 4
     must not pass because the source says 4.04.
     """
-    written, value, had_suffix = draft
+    written, value, had_suffix, raw = draft
 
-    for source_written, _source_value, _source_suffix in source:
+    for source_written, _value, _suffix, _raw in source:
         if source_written == written:
+            return True
+
+    # A list of references ("ts:143,157,169,185") reads as one huge number.
+    # If every part of it is in the source then it is a list, not a figure,
+    # and flagging it would fail a correct draft.
+    parts = [part.strip() for part in raw.split(",") if part.strip()]
+    if len(parts) > 1:
+        source_parts = {item[0] for item in source}
+        if all(part in source_parts for part in parts):
             return True
 
     # A plain number is only compared with source numbers that carried a
     # magnitude suffix, so 2006 cannot pass as 2026.
-    for _written, source_value, source_had_suffix in source:
+    for _written, source_value, source_had_suffix, _raw in source:
         if not had_suffix and not source_had_suffix:
             continue
         if source_value and abs(source_value - value) <= max(0.01 * value, 1):

@@ -326,7 +326,11 @@ def show_result(result: dict, doc_name: str) -> None:
             if item["error"]:
                 st.warning(item["error"])
             if item["defects"]:
-                st.caption("Defects the critic still sees: " + "; ".join(item["defects"]))
+                shown = [d[:180] + ("..." if len(d) > 180 else "") for d in item["defects"][:3]]
+                more = len(item["defects"]) - len(shown)
+                st.caption(
+                    "Still flagged: " + " | ".join(shown) + (f" (+{more} more)" if more else "")
+                )
 
             preview(name, item["object"])
             downloads(name, item["object"], doc_name)
@@ -353,15 +357,25 @@ def show_result(result: dict, doc_name: str) -> None:
         )
 
 
+PREVIEW_LIMITS = {"quiz": 5, "flashcards": 8, "slides": 6}
+
+
+def _note_shown(kind: str, shown: int, total: int) -> None:
+    if total > shown:
+        st.caption(f"Showing the first {shown} of {total} {kind}. The download has all of them.")
+
+
 def preview(name: str, obj: dict) -> None:
     if name == "summary":
         st.write(obj.get("summary", ""))
-        for bullet in obj.get("bullets", []):
+        for bullet in obj.get("bullets", [])[:7]:
             st.markdown(f"- {bullet}")
-        st.caption("Key terms: " + ", ".join(obj.get("key_terms", [])))
+        st.caption("Key terms: " + ", ".join(obj.get("key_terms", [])[:8]))
 
     elif name == "quiz":
-        for number, question in enumerate(obj.get("questions", []), start=1):
+        questions = obj.get("questions", [])
+        _note_shown("questions", min(len(questions), PREVIEW_LIMITS["quiz"]), len(questions))
+        for number, question in enumerate(questions[: PREVIEW_LIMITS["quiz"]], start=1):
             st.markdown(f"**Q{number}. {question.get('question', '')}**")
             for index, option in enumerate(question.get("options", [])):
                 if index == question.get("answer_index"):
@@ -372,8 +386,10 @@ def preview(name: str, obj: dict) -> None:
             st.write("")
 
     elif name == "flashcards":
+        cards = obj.get("cards", [])
+        _note_shown("cards", min(len(cards), PREVIEW_LIMITS["flashcards"]), len(cards))
         columns = st.columns(2)
-        for index, card in enumerate(obj.get("cards", [])):
+        for index, card in enumerate(cards[: PREVIEW_LIMITS["flashcards"]]):
             with columns[index % 2]:
                 st.markdown(f"**{card.get('front', '')}**")
                 st.caption(card.get("back", ""))
@@ -385,7 +401,9 @@ def preview(name: str, obj: dict) -> None:
             st.write(section.get("body", ""))
 
     elif name == "slides":
-        for number, slide in enumerate(obj.get("slides", []), start=1):
+        slides = obj.get("slides", [])
+        _note_shown("slides", min(len(slides), PREVIEW_LIMITS["slides"]), len(slides))
+        for number, slide in enumerate(slides[: PREVIEW_LIMITS["slides"]], start=1):
             st.markdown(f"**{number}. {slide.get('title', '')}**")
             for bullet in slide.get("bullets", []):
                 st.markdown(f"- {bullet}")

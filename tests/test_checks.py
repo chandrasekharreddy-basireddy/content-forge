@@ -237,3 +237,20 @@ def test_a_one_slide_deck_is_a_length_defect():
 def test_a_three_slide_deck_passes_the_length_check():
     draft = {"slides": [{"title": t, "bullets": ["one"], "notes": "n"} for t in "abc"]}
     assert checks.length_defects("slides", draft) == []
+
+
+def test_a_comma_separated_list_of_references_is_not_one_number():
+    """A document full of line references must not fail every draft.
+
+    "ts:143,157,169,185" was read as the single number 143157169185, which is
+    in no source, so every output was capped at 2/5 and repaired twice.
+    """
+    source = "Where: route.ts:143, 157, 169, 185. results.ts:36,44. Total 306 findings."
+    draft = {"summary": "Refs ts:143,157,169,185 and results.ts:36,44."}
+    assert checks.unsourced_numbers(draft, source) == []
+
+
+def test_a_list_of_references_still_catches_a_wrong_part():
+    source = "Where: route.ts:143, 157, 169, 185."
+    draft = {"summary": "Refs ts:143,157,999,185."}
+    assert "143157999185" in checks.unsourced_numbers(draft, source)

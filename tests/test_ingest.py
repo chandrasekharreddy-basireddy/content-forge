@@ -115,16 +115,20 @@ def test_the_same_name_with_different_bytes_is_a_different_document():
 
 
 def test_a_scanned_pdf_says_what_it_found():
-    """A scan has no text layer; the message should say so and name the page count."""
-    import pymupdf
+    """A scan has no text layer; the message should say so and name the page count.
 
-    doc = pymupdf.open()
-    page = doc.new_page(width=300, height=300)
-    page.insert_text((20, 20), "")  # a page with no text layer
-    buffer = doc.tobytes()
+    A blank page is the same case as a scan as far as pypdf is concerned: the
+    file opens, the pages exist, and there is no text on them.
+    """
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=300, height=300)
+    buffer = io.BytesIO()
+    writer.write(buffer)
 
     with pytest.raises(ingest.IngestError) as error:
-        ingest.read_document("scan.pdf", buffer)
+        ingest.read_document("scan.pdf", buffer.getvalue())
 
     message = str(error.value)
     assert "1 page(s)" in message

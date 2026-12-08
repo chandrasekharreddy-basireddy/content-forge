@@ -1,10 +1,9 @@
-"""The Streamlit app. UI only - no model logic lives here.
+"""The Streamlit app: upload, run, preview, download and history.
 
 Run it with:  streamlit run app.py
 
-Everything it needs is imported from pipeline/. If you are reading this file
-to understand the project, you are in the wrong file: start at
-pipeline/runner.py, then come back here to see how the results are shown.
+There is no model logic in this file. Everything it needs comes from pipeline/;
+start at pipeline/runner.py to see the workflow itself.
 """
 
 import json
@@ -28,6 +27,16 @@ LANGUAGES = {
     "Punjabi": "pa-IN",
     "Odia": "od-IN",
 }
+
+
+@st.cache_data(show_spinner=False)
+def read_upload(name: str, data: bytes) -> str:
+    """Parse the upload once.
+
+    Streamlit reruns this script on every widget click, and re-reading a large
+    PDF each time makes the page feel broken.
+    """
+    return ingest.read_document(name, data)
 
 
 def main() -> None:
@@ -91,7 +100,7 @@ def build_tab() -> None:
 
     data = uploaded.getvalue()
     try:
-        text = ingest.read_document(uploaded.name, data)
+        text = read_upload(uploaded.name, data)
     except ingest.IngestError as exc:
         st.error(str(exc))
         return
@@ -294,13 +303,9 @@ def history_tab() -> None:
         store.runs_as_csv(),
         file_name="content_forge_runs.csv",
         mime="text/csv",
-        help="Load this into Power BI: Get Data > Text/CSV.",
     )
 
-    st.caption(
-        "Every row here is one pipeline run. The dashboard in powerbi/ is built "
-        "on exactly this file."
-    )
+    st.caption("Every row here is one pipeline run.")
 
 
 if __name__ == "__main__":

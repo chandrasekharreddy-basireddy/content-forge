@@ -1,20 +1,12 @@
-"""Deterministic checks that do not need a model.
+"""Checks that do not need a model.
 
-The critic is a model, and a model can be talked out of its own rubric: in one
-measured run it found an invented figure and still scored the draft 4 out of 5,
-when the rubric said an unsourced number caps the score at 2. Prompting harder
-is not the fix for that. A rule that must hold is better expressed in code.
-
-So: the model proposes a score, and this file disposes. Every number in the
-draft is looked up in the source. One that is not there is a defect, and it
-overrides the score.
-
-It is deliberately narrow. It checks numbers, because numbers are checkable
-without judgement, and because a fabricated statistic is the failure that
-actually damages generated study material. It does not try to check claims.
+The critic is a model and can be talked out of its own rubric, so the numbers
+in a draft are looked up in the source here, in code. A number that is not in
+the source caps the score at 2 whatever the model said. It checks numbers
+only: a fabricated statistic is the failure that actually damages study
+material, and a number is checkable without judgement.
 """
 
-import json
 import re
 
 # A number as it appears in prose, with an optional magnitude suffix:
@@ -129,20 +121,21 @@ def grounding_defects(draft, source: str, existing: list[str] | None = None) -> 
     """Defect lines for unsourced numbers, skipping ones already reported.
 
     The critic often names the same figure itself, and a review that lists one
-    problem twice reads as two problems. Values already mentioned in the
-    critic's own defects are left out here.
+    problem twice reads as two problems. Values are compared as numbers, not as
+    text, so a figure like 4 is not hidden by a sentence that happens to
+    contain a 4.
     """
     missing = unsourced_numbers(draft, source)
     if not missing:
         return []
 
-    already = " ".join(existing or [])
-    fresh = [value for value in missing if value not in already]
+    reported = {item[0] for item in _scan(" ".join(existing or []))}
+    fresh = [value for value in missing if value not in reported]
     return [defect_line(fresh)] if fresh else []
 
 
-# The writer is asked for 120-180 words of summary. A measured run produced
-# 320 words of numeric dump and the critic passed it at 4/5, so the range is
+# The writer is asked for 120-180 words of summary, and a run once produced
+# 320 words of numeric dump that the critic still passed, so the range is
 # checked here rather than trusted.
 SUMMARY_WORDS = (80, 220)
 
@@ -205,8 +198,3 @@ def length_defects(output: str, draft) -> list[str]:
                 defects.append(f"there are only {len(cards)} cards; four is the minimum")
 
     return defects
-
-
-def summarise_for_trace(draft) -> str:
-    """A short fingerprint of a draft, for a log line that stays readable."""
-    return json.dumps(text_of(draft))[:120]

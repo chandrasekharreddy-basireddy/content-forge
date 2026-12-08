@@ -1,11 +1,7 @@
 """Where runs go: SQLite first, Supabase if you configured it.
 
-The rule for this file: the local database is the truth, and Supabase is a
-copy. If Supabase is down, slow, or your key expired, the run is still saved
-locally and the app carries on. A demo should not die on a network hiccup.
-
-The same table shape exists in sql/schema.sql for Supabase, so Power BI can be
-pointed at either one.
+The local database is the truth and Supabase is a copy, so a Supabase hiccup
+never loses a run. The same table shape is in sql/schema.sql.
 """
 
 import json
@@ -15,7 +11,7 @@ from pathlib import Path
 
 import requests
 
-from . import config
+from . import config, exports
 
 COLUMNS = (
     "id, doc_name, created_at, status, words, chunks, outputs_count, "
@@ -59,18 +55,12 @@ def save_run(
     supabase: bool = True,
     keep_payload: bool = True,
 ) -> bool:
-    """Save one run locally, then try Supabase. Returns True if local save worked.
-
-    keep_payload=False stores the scalar columns only. The public demo uses it:
-    the dashboard needs run counts, not the text a stranger pasted in.
-    """
+    """Save one run locally, then try Supabase. Returns True if the local save worked."""
     row = to_row(record)
     if not keep_payload:
         row["payload"] = json.dumps({"id": row["id"], "status": row["status"]})
 
     try:
-        # closing() matters: `with connection:` commits but does not close, so
-        # an error path would leak the handle and hold the write lock.
         with closing(connect(db_path)) as connection, connection:
             connection.execute(
                 f"INSERT OR REPLACE INTO runs ({COLUMNS}) VALUES "
@@ -206,11 +196,7 @@ def runs_as_csv(db_path: Path | None = None) -> str:
         values = []
         for key in headers:
             value = row[key]
-            text = "" if value is None else str(value)
-            # A cell starting with =, +, - or @ is executed as a formula by
-            # Excel and Power BI. Prefix it so a filename cannot become code.
-            if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
-                text = "'" + text
+            text = exports.csv_safe(value)
             if "," in text or '"' in text or "\n" in text:
                 text = '"' + text.replace('"', '""') + '"'
             values.append(text)
@@ -219,7 +205,7 @@ def runs_as_csv(db_path: Path | None = None) -> str:
 
 
 def stats(db_path: Path | None = None) -> dict:
-    """The four numbers the landing page and the app header show."""
+    """The four numbers the app header and the history tab show."""
     with closing(connect(db_path)) as connection:
         row = connection.execute(
             "SELECT COUNT(*) AS runs, COALESCE(SUM(outputs_count),0) AS outputs, "

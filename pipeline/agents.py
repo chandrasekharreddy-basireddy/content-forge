@@ -1,17 +1,8 @@
-"""The three agents, as three plain functions.
+"""The three agents: plan, write and critique.
 
-    plan(...)      decides what to produce and how deeply
-    write(...)     drafts one output from one chunk
-    critique(...)  scores a draft and names its defects
-
-There is no framework here on purpose. Each function builds messages, calls
-the model, parses JSON and returns the object. That is the whole trick, and
-you can explain any line of it in a viva.
-
-Every function takes "call" as its last argument, defaulting to llm.chat. That
-one parameter is why the tests can run the entire pipeline offline with a fake
-model - and why the runner can swap in a cached model later without touching
-a single prompt.
+Each one builds messages, calls the model, parses the JSON and returns the
+object. Every function takes "call" last, defaulting to llm.chat, which is
+what lets the tests run the whole pipeline offline on a fake model.
 """
 
 import json
@@ -217,7 +208,7 @@ def plan(
     except (ValueError, json.JSONDecodeError) as exc:
         raise AgentError(f"planner did not return JSON: {exc}") from exc
 
-    outputs = [o for o in result.get("outputs", []) if o in allowed]
+    outputs = list(dict.fromkeys(o for o in result.get("outputs", []) if o in allowed))
     depth = result.get("depth") if result.get("depth") in DEPTHS else "standard"
 
     if not outputs:
@@ -307,16 +298,10 @@ def critique(
     score = max(1, min(5, score))
     verdict = str(result.get("verdict", "revise"))
 
-    # The critic is a model and can be talked out of its own rubric: in one
-    # measured run it found an invented figure and still scored 4. A number the
-    # source does not contain is checkable without judgement, so check it here
-    # and let it override.
+    # The critic is a model and can be talked out of its own rubric: in one run
+    # it found an invented figure and still scored 4. A number the source does
+    # not contain is checkable without judgement, so check it here instead.
     if config.GROUNDING_CHECK:
-        # The cap applies whenever an unsourced number exists, whether or not
-        # the critic named it: who reported the problem must not change the
-        # score, only the wording.
-        # Shape rules a model can see but often ignores: a 320-word summary
-        # passed at 4/5 in a measured run.
         shape = checks.length_defects(output, draft)
         if shape:
             defects = shape + defects
@@ -342,9 +327,8 @@ def critique(
 def _read_defects(raw) -> list[str]:
     """Flatten the critic's defects into readable lines.
 
-    The schema asks for {"quote", "problem"} objects. A plain string is still
-    accepted, because a cached reply or a test fake may use the older shape,
-    and refusing it would turn a cosmetic mismatch into a failed run.
+    The schema asks for {"quote", "problem"} objects, but a plain string is
+    accepted too, because a test fake may use the older shape.
     """
     if not isinstance(raw, list):
         return [str(raw)] if raw else []
@@ -362,11 +346,7 @@ def _read_defects(raw) -> list[str]:
 
 
 def describe_structure(chunks: list[str]) -> str:
-    """A one-line guess at what kind of document this is.
-
-    Cheap heuristics, not a classifier. It gives the planner something better
-    than "some text" without spending a model call on it.
-    """
+    """A one-line guess at what kind of document this is."""
     text = "\n".join(chunks)
     lower = text.lower()
 

@@ -1,17 +1,9 @@
-"""The agentic workflow, in about a hundred lines of plain Python.
+"""The agentic workflow.
 
-Read this file first. It is the project.
+    chunks -> facts -> plan -> write -> critique -> repair
 
-    chunks  ->  facts  ->  plan  ->  write  ->  critique  ->  repair
-
-The loop is a for loop over the outputs the planner chose, and a while loop
-that sends a draft back to the writer until the critic is satisfied. There is
-no graph library, no state machine, no hidden magic: the state is one dict,
-and every step appends a row to the trace so you can prove what happened.
-
-Nothing here raises on a bad output. A failed quiz should not cost you the
-summary you already have, so each output fails on its own and the run is
-marked "partial" instead of dying.
+Each output is produced on its own and fails on its own, so one bad quiz does
+not lose the summary that already worked.
 """
 
 import time
@@ -21,6 +13,7 @@ from datetime import UTC, datetime
 from . import agents, config, ingest, llm, schemas
 
 MAX_CONTEXT_CHARS = 7000  # what the writers actually see
+MAX_EVIDENCE_CHARS = 12000  # what the critic checks the numbers against
 
 
 def run(
@@ -43,7 +36,12 @@ def run(
     started = time.perf_counter()
     run_id = uuid.uuid4().hex[:12]
     trace: list[dict] = []
-    usage_total = {"prompt_tokens": 0, "completion_tokens": 0, "cost_inr": 0.0}
+    usage_total = {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "cost_inr": 0.0,
+        "calls": 0,
+    }
 
     def emit(step: str, message: str) -> None:
         """Report progress to the caller, if anyone is listening."""
@@ -57,6 +55,10 @@ def run(
         usage_total["cost_inr"] = round(
             usage_total["cost_inr"] + usage.get("cost_inr", 0.0), 6
         )
+        # A row with no usage is a step that did not call the API (a skipped
+        # plan, a failed extract), so it must not count as a call.
+        if usage:
+            usage_total["calls"] += 1
         trace.append(
             {
                 "step": step,
@@ -125,6 +127,10 @@ def run(
             )
 
     context = build_context(chunks, facts, numbers)
+    # The critic checks the draft's numbers against the document itself, not
+    # against the extractor's facts: otherwise an invented figure in the facts
+    # would count as sourced.
+    evidence = "\n\n".join(chunks)[:MAX_EVIDENCE_CHARS]
 
     # --- Step 3: plan ------------------------------------------------------
     emit("plan", "Planning the outputs")
@@ -157,6 +163,7 @@ def run(
         results[output] = _produce(
             output=output,
             context=context,
+            evidence=evidence,
             depth=plan["depth"],
             call=call,
             record=record,
@@ -184,7 +191,10 @@ def run(
                 "translate",
                 config.TRANSLATE_MODEL,
                 _ms(step_started),
-                {},
+                {
+                    "cost_inr": config.cost_translate_inr(len(source_text)),
+                    "characters": len(source_text),
+                },
                 f"{len(translated)} characters",
             )
         except Exception as exc:  # noqa: BLE001 - never kill a run
@@ -222,7 +232,7 @@ def run(
             "prompt_tokens": usage_total["prompt_tokens"],
             "completion_tokens": usage_total["completion_tokens"],
             "cost_inr": usage_total["cost_inr"],
-            "calls": len([row for row in trace if row["model"] not in ("-", "")]),
+            "calls": usage_total["calls"],
         },
         "duration_ms": _ms(started),
         "status": status,
@@ -232,7 +242,7 @@ def run(
     return run_record
 
 
-def _produce(output: str, context: str, depth: str, call, record, emit) -> dict:
+def _produce(output: str, context: str, evidence: str, depth: str, call, record, emit) -> dict:
     """Write one output, then let the critic send it back until it passes.
 
     Returns {"object", "score", "defects", "rounds", "status", "error"}.
@@ -264,11 +274,11 @@ def _produce(output: str, context: str, depth: str, call, record, emit) -> dict:
         ok, problems = schemas.validate(output, draft)
         if not ok:
             defects = problems
-            record(output, "schema", 0, {}, f"invalid shape: {problems[0]}")
+            record(output, "-", 0, {}, f"invalid shape: {problems[0]}")
         else:
             step_started = time.perf_counter()
             try:
-                verdict, usage = agents.critique(output, draft, context, call=call)
+                verdict, usage = agents.critique(output, draft, evidence, call=call)
                 defects = verdict["defects"]
                 score = verdict["score"]
                 record(
@@ -303,10 +313,17 @@ def _produce(output: str, context: str, depth: str, call, record, emit) -> dict:
                 }
 
         if rounds >= config.MAX_REPAIRS:
-            # Out of repairs. Ship the best draft, flagged, never silently.
             emit(output, f"{output}: stopping after {rounds} repairs")
+            if best is None:
+                # Every round failed our own shape check, so there is no valid
+                # object to ship: the export layer cannot use it.
+                return _failed(
+                    output,
+                    "the model never returned a valid " + output
+                    + (f": {defects[0]}" if defects else ""),
+                )
             return {
-                "object": best or draft,
+                "object": best,
                 "score": best_score or None,
                 "defects": defects,
                 "rounds": rounds,
@@ -359,13 +376,7 @@ def group_chunks(
     window: int | None = None,
     max_groups: int | None = None,
 ) -> list[str]:
-    """Pack chunks into a few big groups for extraction.
-
-    One call per chunk is wasteful on a short document: 3,000 words fit in a
-    single call. Groups are packed up to "window" characters, and if there are
-    still more than "max_groups" of them, evenly spaced groups are kept so the
-    beginning, middle and end of a long document are all represented.
-    """
+    """Pack chunks into a few big groups for extraction."""
     window = window or config.EXTRACT_WINDOW
     max_groups = max_groups or config.MAX_EXTRACT_CALLS
 
@@ -382,22 +393,21 @@ def group_chunks(
     if current:
         groups.append(current)
 
-    if len(groups) > max_groups and max_groups > 1:
+    if len(groups) > max_groups:
         # Evenly spaced picks, always including the first and the last group,
         # so a long document never loses its conclusion.
-        last = len(groups) - 1
-        picks = [round(index * last / (max_groups - 1)) for index in range(max_groups)]
-        groups = [groups[index] for index in dict.fromkeys(picks)]
+        if max_groups <= 1:
+            groups = [groups[0]]
+        else:
+            last = len(groups) - 1
+            picks = [round(index * last / (max_groups - 1)) for index in range(max_groups)]
+            groups = [groups[index] for index in dict.fromkeys(picks)]
 
     return groups
 
 
 def build_context(chunks: list[str], facts: list[str], numbers: list[str]) -> str:
-    """What the writers see: the facts first, then as much raw text as fits.
-
-    Facts come first so that if the text is truncated, the evidence survives
-    the cut and the writer is still grounded.
-    """
+    """What the writers see: the facts first, then as much raw text as fits."""
     parts: list[str] = []
     if facts:
         parts.append("FACTS FROM THE DOCUMENT:\n" + "\n".join(f"- {f}" for f in facts))

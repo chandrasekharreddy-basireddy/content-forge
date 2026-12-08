@@ -107,10 +107,10 @@ def test_a_configured_supabase_is_attempted(temp_db, monkeypatch):
     assert len(calls) == 1
 
 
-def test_a_public_demo_run_keeps_scalars_only(temp_db):
-    """A stranger's pasted text must not be stored as a payload."""
+def test_keep_payload_false_stores_scalars_only(temp_db):
+    """The history table needs counts, not the document text."""
     record = sample_record()
-    record["doc_name"] = "web-demo.txt"
+    record["doc_name"] = "pilot.txt"
     store.save_run(record, db_path=temp_db, supabase=False, keep_payload=False)
     fetched = store.get_run("abc123", db_path=temp_db)
     assert "outputs" not in fetched
@@ -118,7 +118,7 @@ def test_a_public_demo_run_keeps_scalars_only(temp_db):
 
 
 def test_a_csv_cell_starting_with_an_equals_sign_is_neutralised(temp_db):
-    """Otherwise a filename becomes a formula in Excel and Power BI."""
+    """Otherwise a filename becomes a formula when the CSV is opened."""
     record = sample_record()
     record["doc_name"] = "=cmd|' /C calc'!A0.pdf"
     store.save_run(record, db_path=temp_db)

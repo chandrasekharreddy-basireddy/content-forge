@@ -211,7 +211,10 @@ def test_a_wrongly_shaped_draft_is_rejected_by_our_validator(sample_text):
         translate_fn=FakeTranslator(),
     )
     summary = record["outputs"]["summary"]
-    assert summary["status"] == "flagged"
+    # No round passed the shape check, so there is no object to export: the
+    # output fails instead of handing an unusable draft to the export layer.
+    assert summary["status"] == "failed"
+    assert summary["object"] is None
     assert any("invalid shape" in row["note"] for row in record["trace"])
     # The repair must be told what was wrong, not just "try again".
     assert "bullets" in model.last_user

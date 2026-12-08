@@ -65,13 +65,13 @@ def _read_pdf(data: bytes) -> str:
         raise IngestError("that PDF has more than 300 pages. Split it first.")
 
     pages = []
-    for number, page in enumerate(reader.pages, start=1):
+    for page in reader.pages:
         try:
             page_text = page.extract_text() or ""
         except Exception:  # a broken page should not kill the whole document
             page_text = ""
         if page_text.strip():
-            pages.append(f"[page {number}]\n{page_text.strip()}")
+            pages.append(page_text.strip())
     return "\n\n".join(pages)
 
 

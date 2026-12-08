@@ -1,7 +1,7 @@
 """Turning a generated object into a file a person can actually use.
 
-Every function returns bytes, so the Streamlit download button, the FastAPI
-response and the CLI all use the same code path. Nothing here calls a model.
+Every function returns bytes, so the Streamlit download button and the CLI use
+the same code path. Nothing here calls a model.
 """
 
 import csv
@@ -16,7 +16,7 @@ from . import schemas
 def markdown(output: str, obj: dict, doc_name: str = "") -> str:
     """The universal export: readable in GitHub, Notion, VS Code and a terminal."""
     lines: list[str] = []
-    title = schemas.spec(output)["label"]
+    title = obj.get("title") or schemas.spec(output)["label"]
     lines.append(f"# {title}")
     if doc_name:
         lines.append(f"*From: {doc_name}*")
@@ -52,8 +52,6 @@ def markdown(output: str, obj: dict, doc_name: str = "") -> str:
             lines.append(f"| {front} | {back} |")
 
     elif output == "report":
-        lines.append(f"## {obj.get('title', '')}")
-        lines.append("")
         for section in obj.get("sections", []):
             lines.append(f"### {section.get('heading', '')}")
             lines.append("")
@@ -166,7 +164,9 @@ def pptx_bytes(output: str, obj: dict, doc_name: str = "") -> bytes:
         slides = [{"title": schemas.spec(output)["label"], "bullets": []}]
 
     for index, slide in enumerate(slides):
-        layout = presentation.slide_layouts[0 if index == 0 else 1]
+        # The title layout is only right for the cover of a report deck.
+        use_cover = index == 0 and output == "report"
+        layout = presentation.slide_layouts[0 if use_cover else 1]
         built = presentation.slides.add_slide(layout)
         built.shapes.title.text = str(slide.get("title", ""))
 
@@ -195,6 +195,18 @@ def pptx_bytes(output: str, obj: dict, doc_name: str = "") -> bytes:
     return buffer.getvalue()
 
 
+def csv_safe(value) -> str:
+    """Prefix a cell a spreadsheet would run as a formula.
+
+    Excel and Power BI execute a cell that starts with =, +, - or @, so text
+    that came from a document must never reach them bare.
+    """
+    text = "" if value is None else str(value)
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        text = "'" + text
+    return text
+
+
 def csv_text(output: str, obj: dict) -> str:
     """A CSV for the outputs that are naturally tabular."""
     buffer = io.StringIO()
@@ -210,30 +222,32 @@ def csv_text(output: str, obj: dict) -> str:
                 index = -1  # a non-integer index must not reach the comparison
             answer = options[index] if 0 <= index < len(options) else ""
             writer.writerow(
-                [q.get("question", ""), *options[:4], answer, q.get("explanation", "")]
+                [csv_safe(v) for v in
+                 [q.get("question", ""), *options[:4], answer, q.get("explanation", "")]]
             )
 
     elif output == "flashcards":
         writer.writerow(["front", "back"])
         for card in obj.get("cards", []):
-            writer.writerow([card.get("front", ""), card.get("back", "")])
+            writer.writerow([csv_safe(card.get("front", "")), csv_safe(card.get("back", ""))])
 
     elif output == "slides":
         writer.writerow(["slide", "title", "bullets", "notes"])
         for number, slide in enumerate(obj.get("slides", []), start=1):
             writer.writerow(
-                [
-                    number,
-                    slide.get("title", ""),
-                    " | ".join(slide.get("bullets", [])),
-                    slide.get("notes", ""),
-                ]
+                [csv_safe(v) for v in
+                 [
+                     number,
+                     slide.get("title", ""),
+                     " | ".join(slide.get("bullets", [])),
+                     slide.get("notes", ""),
+                 ]]
             )
 
     else:
         writer.writerow(["key", "value"])
         for key, value in obj.items():
-            writer.writerow([key, json.dumps(value, ensure_ascii=False)])
+            writer.writerow([csv_safe(key), csv_safe(json.dumps(value, ensure_ascii=False))])
 
     return buffer.getvalue()
 
@@ -286,7 +300,7 @@ def _split_sentences(text: str, limit: int = 5) -> list[str]:
     current = ""
     for char in text:
         current += char
-        if char in ".!?" and len(current.strip()) > 40:
+        if char in ".!?" and len(current.strip()) > 20:
             out.append(current.strip())
             current = ""
     if current.strip():

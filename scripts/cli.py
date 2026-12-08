@@ -121,7 +121,7 @@ def main() -> int:
         for name, item in result["outputs"].items():
             if item["object"] is None:
                 continue
-            for fmt in ("md", "docx"):
+            for fmt in exports.formats_for(name):
                 content, filename, _ = exports.render(name, item["object"], fmt, path.name)
                 (config.OUTPUT_DIR / filename).write_bytes(content)
                 written.append(filename)

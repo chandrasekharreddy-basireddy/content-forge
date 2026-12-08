@@ -10,6 +10,7 @@ That is deliberate: when a provider changes its API, you edit this file only.
 """
 
 import json
+import random
 import time
 from typing import Any
 
@@ -20,6 +21,20 @@ from . import config
 
 class LLMError(Exception):
     """Raised when a model call cannot be completed after retrying."""
+
+
+def _retry_delay(response, attempt: int) -> float:
+    """How long to wait before retrying a rate limit or a server error.
+
+    A per-minute rate limit needs more than a couple of seconds, so honour the
+    provider's Retry-After when it sends one, and add jitter so parallel calls
+    do not retry in lockstep.
+    """
+    headers = getattr(response, "headers", None) or {}
+    header = str(headers.get("Retry-After", "")).strip()
+    if header.isdigit():
+        return min(int(header), 60)
+    return min(20, 5 * (attempt + 1)) + random.uniform(0, 2)
 
 
 def _headers() -> dict:
@@ -125,7 +140,7 @@ def chat(
             raise LLMError(last_error)
 
         if attempt < attempts:
-            time.sleep(2**attempt)  # 1s, 2s, 4s
+            time.sleep(_retry_delay(response, attempt))
 
     raise LLMError(f"gave up after {attempts + 1} attempts. Last error: {last_error}")
 
@@ -224,7 +239,7 @@ def _translate_one(body: dict, retries: int | None) -> str:
         if response.status_code in (400, 401, 403, 404):
             raise LLMError(last_error)
         if attempt < attempts:
-            time.sleep(2**attempt)
+            time.sleep(_retry_delay(response, attempt))
 
     raise LLMError(f"translation failed. Last error: {last_error}")
 
@@ -307,7 +322,7 @@ def _hard_split(text: str, limit: int) -> list[str]:
 
 
 def list_models() -> list[str]:
-    """Ask the API which model ids this key can use. Handy before a demo."""
+    """Ask the API which model ids this key can use."""
     response = requests.get(config.MODELS_URL, headers=_headers(), timeout=config.TIMEOUT)
     if response.status_code != 200:
         raise LLMError(f"HTTP {response.status_code}: {response.text[:300]}")

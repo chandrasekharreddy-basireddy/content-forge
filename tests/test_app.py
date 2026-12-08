@@ -128,3 +128,23 @@ def test_logging_out_returns_to_the_login_screen_and_forgets_the_user(app_db):
 
     assert [tab.label for tab in at.tabs] == ["Log in", "Create account"]
     assert at.session_state["user"] is None
+
+
+def test_the_admin_tab_renders_with_runs_in_it(app_db, monkeypatch):
+    """The CSV button used to call the export without the admin flag and crash."""
+    from pipeline import runner, store
+    from fakes import FakeModel
+
+    monkeypatch.setattr(config, "ADMIN_EMAIL", "admin@example.com")
+    monkeypatch.setattr(config, "ADMIN_PASSWORD", "adminpass123")
+
+    at = log_in(boot(), "admin@example.com", "adminpass123")
+    admin = at.session_state["user"]
+
+    text = "The Kaveri river flows through Karnataka and Tamil Nadu. " * 25
+    record = runner.run("kaveri.pdf", text, outputs=["summary"], call=FakeModel(scores=[5] * 10))
+    store.save_run(record, user_id=admin["id"])
+
+    at = at.run()
+    assert not at.exception
+    assert any("Download every run as CSV" in b.label for b in at.get("download_button"))

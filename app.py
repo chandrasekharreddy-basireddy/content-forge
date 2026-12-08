@@ -550,7 +550,7 @@ def admin_tab() -> None:
     st.dataframe(pd.DataFrame(overview["recent"]))
     st.download_button(
         "Download every run as CSV",
-        store.runs_as_csv(),
+        store.runs_as_csv(all_users=True),
         file_name="all_runs.csv",
         mime="text/csv",
     )

@@ -294,8 +294,9 @@ the fixes that mattered most:
   selector now, and the planner sees the extracted facts instead of the first
   2,500 characters.
 - **A run has a budget.** Extraction groups go out three at a time over one
-  HTTP session, and the run stops starting new work at its time limit instead of
-  holding the page open.
+  HTTP session, and the run stops starting new work at its time limit or its
+  cost ceiling (₹5), shipping what it has already produced instead of holding
+  the page open or running up a bill.
 - **Extracted facts are cached** by text and settings, so running a second
   output on the same document no longer pays for extraction again.
 - **Grounding is tested.** The check was pinned off in the test suite and in CI;

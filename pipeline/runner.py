@@ -47,6 +47,11 @@ def run(
         "calls": 0,
     }
 
+    def over_budget() -> bool:
+        """True when this run has spent its allowance."""
+        limit = config.RUN_COST_LIMIT_INR
+        return bool(limit) and usage_total["cost_inr"] >= limit
+
     def emit(step: str, message: str) -> None:
         """Report progress to the caller, if anyone is listening."""
         if on_event:
@@ -200,10 +205,12 @@ def run(
     # --- Step 4: write, critique, repair - once per output -----------------
     results: dict[str, dict] = {}
     for output in plan["outputs"]:
-        if time.perf_counter() > deadline:
-            # Better a partial run than a page that never comes back.
-            results[output] = _failed(output, "the run reached its time limit before this output")
-            record("timeout", "-", 0, {}, f"stopped before {output}")
+        if time.perf_counter() > deadline or over_budget():
+            # Better a partial run than a page that never comes back, or a bill
+            # nobody expected.
+            reason = "time limit" if time.perf_counter() > deadline else "cost limit"
+            results[output] = _failed(output, f"the run reached its {reason} before this output")
+            record("stopped", "-", 0, {}, f"{reason} reached before {output}")
             continue
         emit(output, f"Writing the {output}")
         results[output] = _produce(
@@ -213,6 +220,7 @@ def run(
             full_text=full_text,
             depth=plan["depth"],
             deadline=deadline,
+            over_budget=over_budget,
             call=call,
             record=record,
             emit=emit,
@@ -220,7 +228,9 @@ def run(
 
     # --- Step 5: translation, if asked for --------------------------------
     translation = None
-    if translate_to:
+    if translate_to and over_budget():
+        record("translate", "-", 0, {}, "skipped, the run reached its cost limit")
+    elif translate_to:
         emit("translate", f"Translating into {translate_to}")
         step_started = time.perf_counter()
         source_text = _translation_source(results, text)
@@ -302,6 +312,7 @@ def _produce(
     record,
     emit,
     deadline: float | None = None,
+    over_budget=None,
 ) -> dict:
     """Write one output, then let the critic send it back until it passes.
 
@@ -426,8 +437,10 @@ def _produce(
                 "error": "below the quality bar after repairs; review before use",
             }
 
-        if deadline is not None and time.perf_counter() > deadline:
-            emit(output, f"{output}: out of time, keeping the best draft")
+        out_of_budget = over_budget is not None and over_budget()
+        if out_of_budget or (deadline is not None and time.perf_counter() > deadline):
+            reason = "cost limit" if out_of_budget else "time limit"
+            emit(output, f"{output}: {reason} reached, keeping the best draft")
             if best is not None:
                 return {
                     "object": best,
@@ -435,7 +448,7 @@ def _produce(
                     "defects": best_defects,
                     "rounds": rounds,
                     "status": "flagged",
-                    "error": "the run reached its time limit before the repairs finished",
+                    "error": f"the run reached its {reason} before the repairs finished",
                 }
             if schemas.usable(output, draft):
                 return {
@@ -444,9 +457,9 @@ def _produce(
                     "defects": defects,
                     "rounds": rounds,
                     "status": "flagged",
-                    "error": "the run reached its time limit before the repairs finished",
+                    "error": f"the run reached its {reason} before the repairs finished",
                 }
-            return _failed(output, "the run reached its time limit")
+            return _failed(output, f"the run reached its {reason}")
 
         rounds += 1
         emit(output, f"{output}: repairing, round {rounds}")

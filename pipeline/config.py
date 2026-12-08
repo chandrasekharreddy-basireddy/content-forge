@@ -138,6 +138,10 @@ CACHE_FACTS = (_secret("CACHE_FACTS") or "true").strip().lower() not in (
 # Seconds a single run may take before it stops starting new work.
 RUN_TIMEOUT_S = int(_num("RUN_TIMEOUT_S", 240))
 
+# Rupees one run may spend before it stops starting new work. 0 means no limit.
+# A runaway document costs a few rupees; this is the guard, not the budget.
+RUN_COST_LIMIT_INR = _num("RUN_COST_LIMIT_INR", 5)
+
 # Extraction groups are independent, so they can go out together. Set to 1 to
 # force one call at a time.
 EXTRACT_WORKERS = int(_num("EXTRACT_WORKERS", 3))

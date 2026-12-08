@@ -361,3 +361,28 @@ def test_a_long_document_reaches_the_writer_from_end_to_end():
     assert "Chunk 0." in source
     assert "Chunk 39." in source
     assert len(source) <= runner.MAX_CONTEXT_CHARS
+
+
+def test_a_run_stops_when_it_reaches_its_cost_limit(sample_text, monkeypatch):
+    """A runaway document must not run up a bill nobody agreed to."""
+    from pipeline import config
+
+    monkeypatch.setattr(config, "RUN_COST_LIMIT_INR", 0.01)
+    record = runner.run(
+        "pilot.txt", sample_text, outputs=["summary", "quiz", "flashcards"],
+        call=FakeModel(scores=[5] * 20),
+    )
+
+    assert record["usage"]["cost_inr"] < 1  # it stopped well short
+    assert any("cost limit" in row["note"] for row in record["trace"])
+    stopped = [name for name, item in record["outputs"].items() if item["object"] is None]
+    assert stopped, "at least one output should have been refused"
+
+
+def test_no_cost_limit_means_no_limit(sample_text, monkeypatch):
+    from pipeline import config
+
+    monkeypatch.setattr(config, "RUN_COST_LIMIT_INR", 0)
+    record = runner.run("pilot.txt", sample_text, outputs=["summary"],
+                        call=FakeModel(scores=[5] * 20))
+    assert record["status"] == "ok"

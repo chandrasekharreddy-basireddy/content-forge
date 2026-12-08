@@ -159,6 +159,9 @@ Two things to know about the hosted version:
 
 - **Secrets, not `.env`.** There is no `.env` file on Streamlit Cloud, so the app
   reads the same names from `st.secrets` (see `pipeline/config.py`).
+- **Two limits per run.** A run stops starting new work at `RUN_COST_LIMIT_INR`
+  (₹5 by default) or `RUN_TIMEOUT_S` (240 seconds), and ships whatever it has
+  already produced.
 - **A daily limit.** Each account gets 20 runs a day (`RUNS_PER_DAY`), so one
   visitor cannot spend the whole key. The admin account is never limited.
 - **The database resets.** Streamlit Cloud wipes the filesystem when the app

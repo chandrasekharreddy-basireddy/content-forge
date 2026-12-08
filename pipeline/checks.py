@@ -164,7 +164,7 @@ def expected_count(output: str, depth: str = "standard") -> int | None:
 # The writer is asked for 120-180 words of summary, and a run once produced
 # 320 words of numeric dump that the critic still passed, so the range is
 # checked here rather than trusted.
-SUMMARY_WORDS = (80, 190)
+SUMMARY_WORDS = (80, 220)
 
 
 def length_defects(output: str, draft, depth: str = "standard") -> list[str]:

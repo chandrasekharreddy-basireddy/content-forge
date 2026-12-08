@@ -62,10 +62,15 @@ TRANSLATE_URL = _secret("SARVAM_TRANSLATE_URL") or "https://api.sarvam.ai/transl
 MODEL_STRONG = _secret("LLM_MODEL_STRONG") or "sarvam-105b"
 MODEL_FAST = _secret("LLM_MODEL_FAST") or "sarvam-105b"
 
-MODELS = {"strong": MODEL_STRONG, "fast": MODEL_FAST}
+# The critic can be a different model from the writer. One model grading its
+# own work tends to agree with itself, so this is worth setting.
+MODEL_CRITIC = _secret("LLM_MODEL_CRITIC") or MODEL_STRONG
 
-# The API default is 2048 tokens, which truncates a quiz mid-JSON.
-MAX_TOKENS = int(_num("LLM_MAX_TOKENS", 4096))
+MODELS = {"strong": MODEL_STRONG, "fast": MODEL_FAST, "critic": MODEL_CRITIC}
+
+# The API default is 2048 tokens, which truncates a quiz mid-JSON. A deep
+# report or a ten-slide deck needs more than 4,096; the API accepts 8,192.
+MAX_TOKENS = int(_num("LLM_MAX_TOKENS", 8192))
 
 # Low, because we want JSON that follows the counts, not creative prose.
 TEMPERATURE = _num("LLM_TEMPERATURE", 0.2)
@@ -123,6 +128,10 @@ PASS_SCORE = _num("PASS_SCORE", 4)
 MAX_REPAIRS = int(_num("MAX_REPAIRS", 2))
 
 DEFAULT_OUTPUTS = ["summary", "quiz", "flashcards", "report", "slides"]
+
+# Runs one account may make in a day. 0 means no limit. The admin account is
+# never limited, so the owner can always demonstrate the app.
+RUNS_PER_DAY = int(_num("RUNS_PER_DAY", 20))
 
 # Refuse documents larger than this.
 MAX_UPLOAD_BYTES = int(_num("MAX_UPLOAD_BYTES", 10 * 1024 * 1024))

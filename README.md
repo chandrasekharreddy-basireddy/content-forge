@@ -151,6 +151,8 @@ Two things to know about the hosted version:
 
 - **Secrets, not `.env`.** There is no `.env` file on Streamlit Cloud, so the app
   reads the same names from `st.secrets` (see `pipeline/config.py`).
+- **A daily limit.** Each account gets 20 runs a day (`RUNS_PER_DAY`), so one
+  visitor cannot spend the whole key. The admin account is never limited.
 - **The database resets.** Streamlit Cloud wipes the filesystem when the app
   restarts, so accounts and history are lost on a reboot and the admin account is
   recreated from the secrets. The optional Supabase mirror copies the run log

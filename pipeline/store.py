@@ -402,6 +402,18 @@ def per_user(db_path: Path | None = None) -> list[dict]:
     return people
 
 
+def runs_today(user_id: str, db_path: Path | None = None) -> int:
+    """How many runs this account has made today, in local time."""
+    offset = f"{config.TZ_OFFSET_MINUTES:+d} minutes"
+    with closing(connect(db_path)) as connection:
+        row = connection.execute(
+            "SELECT COUNT(*) AS n FROM runs WHERE user_id = ? "
+            "AND date(created_at, ?) = date('now', ?)",
+            (user_id, offset, offset),
+        ).fetchone()
+    return row["n"]
+
+
 def count_users(db_path: Path | None = None) -> int:
     """How many accounts exist, for the admin totals."""
     with closing(connect(db_path)) as connection:

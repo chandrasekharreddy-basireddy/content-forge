@@ -215,6 +215,16 @@ def build_tab(user: dict) -> None:
         st.info("Upload a PDF, DOCX, TXT or MD file to begin.", icon="📄")
         return
 
+    if config.RUNS_PER_DAY and not user["is_admin"]:
+        used = store.runs_today(user["id"])
+        if used >= config.RUNS_PER_DAY:
+            st.warning(
+                f"You have used all {config.RUNS_PER_DAY} runs for today. "
+                "The limit resets tomorrow."
+            )
+            return
+        st.caption(f"{used} of {config.RUNS_PER_DAY} runs used today.")
+
     data = uploaded.getvalue()
     key = ingest.document_key(uploaded.name, data)
     if st.session_state.get("last_key") not in (None, key):

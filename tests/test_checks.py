@@ -262,3 +262,10 @@ def test_a_list_of_references_still_catches_a_wrong_part():
     source = "Where: route.ts:143, 157, 169, 185."
     draft = {"summary": "Refs ts:143,157,999,185."}
     assert "143157999185" in checks.unsourced_numbers(draft, source)
+
+
+def test_the_critic_role_is_configured():
+    """The critic can run on its own model, so the writer is not grading itself."""
+    from pipeline import config
+
+    assert config.MODELS["critic"] == config.MODEL_CRITIC

@@ -46,7 +46,7 @@ def target_line(output: str, depth: str) -> str:
 OUTPUT_RULES: dict[str, str] = {
     "summary": (
         "Return {\"summary\": string, \"bullets\": [string], \"key_terms\": [string]}.\n"
-        "- summary: 140-180 words of flowing prose, no bullet points inside it.\n"
+        "- summary: 120-180 words of flowing prose, no bullet points inside it.\n"
         "- Choose the three or four things a reader must remember and leave the "
         "rest out. A summary that mentions every section is a table of contents, "
         "not a summary.\n"
@@ -311,7 +311,7 @@ def critique(
         draft=json.dumps(draft, ensure_ascii=False, indent=2)[:DRAFT_LIMIT],
     )
 
-    text, usage = call(messages, model="strong", json_schema=CRITIQUE_SCHEMA)
+    text, usage = call(messages, model="critic", json_schema=CRITIQUE_SCHEMA)
     try:
         result = llm.parse_json(text)
     except (ValueError, json.JSONDecodeError) as exc:

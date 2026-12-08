@@ -266,3 +266,21 @@ def test_a_run_can_only_be_opened_by_its_owner(temp_db):
     assert store.get_run("run-a", db_path=temp_db, user_id="user-a") is not None
     assert store.get_run("run-a", db_path=temp_db, user_id="user-b") is None
     assert store.get_run("missing", db_path=temp_db, user_id="user-a") is None
+
+
+def test_runs_today_counts_only_this_account(temp_db):
+    from datetime import UTC, datetime
+
+    today = datetime.now(UTC).isoformat(timespec="seconds")
+    for run_id, owner in (("run-a", "user-a"), ("run-b", "user-b")):
+        record = sample_record(run_id)
+        record["created_at"] = today
+        store.save_run(record, db_path=temp_db, user_id=owner)
+
+    old = sample_record("run-old")
+    old["created_at"] = "2020-01-01T09:00:00+00:00"
+    store.save_run(old, db_path=temp_db, user_id="user-a")
+
+    assert store.runs_today("user-a", db_path=temp_db) == 1
+    assert store.runs_today("user-b", db_path=temp_db) == 1
+    assert store.runs_today("user-c", db_path=temp_db) == 0

@@ -164,6 +164,7 @@ defect naming it, whatever the model decided.
 |---|---|
 | Sign up, log in, log out, per-user history | `pipeline/auth.py`, `app.py` |
 | Admin view: usage by output type, cost, accounts | `pipeline/store.py`, `app.py` |
+| Daily run limit per account | `pipeline/store.py`, `app.py` |
 | Upload and text extraction for PDF, DOCX, TXT, MD | `pipeline/ingest.py`, `app.py` |
 | Five content outputs plus translation | `pipeline/agents.py`, `prompts/write.yaml` |
 | Critic loop with named defects and at most two repairs | `pipeline/runner.py` |
@@ -215,20 +216,34 @@ One run of `python evals/run_eval.py` over all eleven documents, on 8 December
 
 | Measure | Mean |
 |---|---|
-| ROUGE-L precision | 0.230 |
-| ROUGE-L recall | 0.554 |
-| ROUGE-L F1 | 0.349 |
+| ROUGE-L precision | 0.253 |
+| ROUGE-L recall | 0.564 |
+| ROUGE-L F1 | 0.374 |
 | Faithfulness (judge, /5) | 4.55 |
-| Coverage (judge, /5) | 3.45 |
-| Concision (judge, /5) | 2.64 |
-| Cost | about ₹0.17 per document |
+| Coverage (judge, /5) | 3.82 |
+| Concision (judge, /5) | 2.91 |
+| Cost | about ₹0.13 per document |
 
-The shape of that table is the honest result. Recall (0.55) is more than double
-precision (0.23) because the generated summaries carry more of the document
+The shape of that table is the honest result. Recall (0.56) is more than double
+precision (0.25) because the generated summaries carry more of the document
 than the reference does, and the judge agrees: faithfulness is high at 4.55,
-but concision is the weakest score at 2.64. The system is not inventing things;
-it is saying too much. That is the first thing to fix next, and the summary
-length rule in `pipeline/checks.py` is where it would start.
+but concision is the weakest score at 2.91. The system is not inventing things;
+it is saying too much, and that is where further work starts.
+
+Three changes were measured against a first run of the same set, which scored
+ROUGE-L F1 0.349, coverage 3.45, concision 2.64 at about ₹0.17 per document:
+sending the writer four evenly spaced parts of a long document instead of its
+opening, raising the reply limit to 8,192 tokens so a deep deck is not cut off
+mid-JSON, and naming the exact number of items in the JSON schema. A separate
+critic model (`gemma4` against `sarvam-105b`) was also tried: it moved the
+judge scores by less than the run-to-run variation and cost 60% more, so the
+default stays with one model and `LLM_MODEL_CRITIC` is left as a setting. A
+tighter summary ceiling was tried and reverted for the same reason: it cost
+40% more in repairs and the judge did not move.
+
+The limits of this measurement matter. Four runs of eleven documents is a small
+sample, the writer samples, and the judge is a model. Differences of a few
+points are noise; the direction of travel is all that should be read here.
 
 Two caveats, both of which matter. The reference summaries are working drafts
 written while building the harness, so ROUGE-L here is "how close to the

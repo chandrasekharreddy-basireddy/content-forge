@@ -148,7 +148,7 @@ defect naming it, whatever the model decided.
 | Storage | SQLite, optional Supabase mirror | works offline; syncs when configured |
 | Accounts | SQLite + PBKDF2-SHA256 | no external auth service needed for a course project |
 | Exports | python-docx, python-pptx, csv, json | real files, not text dumps |
-| Testing | pytest, 154 offline tests | no network, no API key needed |
+| Testing | pytest, 169 offline tests | no network, no API key needed |
 | CI | GitHub Actions | lint and tests on Python 3.11 and 3.12 |
 
 ## 6. Implemented features
@@ -208,7 +208,7 @@ shape" rather than "how good".
 
 What the build did establish, and what can be checked without a key:
 
-- 154 tests pass offline and lint is clean, on Python 3.11 and 3.12.
+- 169 tests pass offline and lint is clean, on Python 3.11 and 3.12.
 - The pipeline produces a complete run on the fake model, including the repair
   loop, the trace and the exports.
 - The number check rejects a draft that contains a figure the source does not
@@ -218,8 +218,9 @@ What the build did establish, and what can be checked without a key:
 ## 9. Implementation notes
 
 About 3,700 lines of Python: eleven pipeline modules, the Streamlit app and a
-terminal runner, plus 154 tests and CI on two Python versions. Two files are worth reading first: `pipeline/runner.py` for the
-workflow and `pipeline/llm.py` for the only place that talks to the provider.
+terminal runner, plus 169 tests and CI on two Python versions. Two files are
+worth reading first: `pipeline/runner.py` for the workflow and `pipeline/llm.py`
+for the only place that talks to the provider.
 
 Cost is computed per call from the token counts the API returns and the rates in
 the environment (`RATE_IN_PER_M`, `RATE_OUT_PER_M`, rupees per million tokens).

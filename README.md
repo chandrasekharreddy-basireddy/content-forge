@@ -104,7 +104,7 @@ right default for a fresh clone.
 | Prompts | YAML files in `prompts/`, loaded with PyYAML |
 | Storage | SQLite (optional Supabase mirror) |
 | Exports | python-docx, python-pptx, csv, json |
-| Tests | pytest, 154 tests, no network needed |
+| Tests | pytest, 169 tests, no network needed |
 
 ## 5. Run it locally
 
@@ -174,7 +174,7 @@ pipeline/
   auth.py              accounts, password hashing, the admin flag
 prompts/               five YAML prompts
 scripts/cli.py         run the pipeline from a terminal
-tests/                 154 offline tests, including the app screens
+tests/                 169 offline tests, including the app screens
 evals/                 test documents, ROUGE-L and an LLM judge
 sql/schema.sql         the optional Supabase table and view
 .github/workflows/     CI: lint, tests and a fake-model smoke test
@@ -186,7 +186,7 @@ docs/report.md         project report
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q          # 154 tests, all offline
+pytest -q          # 169 tests, all offline
 ruff check .       # lint
 ```
 

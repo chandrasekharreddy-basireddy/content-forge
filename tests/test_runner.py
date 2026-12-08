@@ -351,3 +351,13 @@ def test_a_usable_draft_ships_flagged_instead_of_failing(sample_text):
     assert item["object"] is not None
     assert item["defects"]
     assert record["status"] == "partial"
+
+
+def test_a_long_document_reaches_the_writer_from_end_to_end():
+    """The prompt used to be the opening pages only, so the conclusion was lost."""
+    chunks = [f"Chunk {i}. " + "water allocation and district planning. " * 40 for i in range(40)]
+    source = runner.build_context(chunks, [], []).split("SOURCE TEXT:")[-1]
+
+    assert "Chunk 0." in source
+    assert "Chunk 39." in source
+    assert len(source) <= runner.MAX_CONTEXT_CHARS

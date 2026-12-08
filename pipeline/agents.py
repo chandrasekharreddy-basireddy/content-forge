@@ -46,7 +46,10 @@ def target_line(output: str, depth: str) -> str:
 OUTPUT_RULES: dict[str, str] = {
     "summary": (
         "Return {\"summary\": string, \"bullets\": [string], \"key_terms\": [string]}.\n"
-        "- summary: 120-180 words of flowing prose, no bullet points inside it.\n"
+        "- summary: 140-180 words of flowing prose, no bullet points inside it.\n"
+        "- Choose the three or four things a reader must remember and leave the "
+        "rest out. A summary that mentions every section is a table of contents, "
+        "not a summary.\n"
         "- bullets: 4-7 one-line takeaways, each a full idea, not a fragment.\n"
         "- key_terms: 4-8 terms or names the reader should remember, as written "
         "in the source.\n"

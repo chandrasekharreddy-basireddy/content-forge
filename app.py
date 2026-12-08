@@ -290,7 +290,7 @@ def run_pipeline(user, doc_name, text, chosen, translate, language) -> dict | No
     return result
 
 
-def show_result(result: dict, doc_name: str) -> None:
+def show_result(result: dict, doc_name: str, prefix: str = "") -> None:
     st.divider()
 
     scores = [
@@ -333,7 +333,7 @@ def show_result(result: dict, doc_name: str) -> None:
                 )
 
             preview(name, item["object"])
-            downloads(name, item["object"], doc_name)
+            downloads(name, item["object"], doc_name, prefix)
 
     if result.get("translation"):
         translation = result["translation"]
@@ -354,6 +354,7 @@ def show_result(result: dict, doc_name: str) -> None:
             "Download trace as JSON",
             json.dumps(result["trace"], indent=2),
             file_name=f"trace_{result['id']}.json",
+            key=f"{prefix}trace",
         )
 
 
@@ -411,7 +412,7 @@ def preview(name: str, obj: dict) -> None:
                 st.caption(f"Notes: {slide['notes']}")
 
 
-def downloads(name: str, obj: dict, doc_name: str) -> None:
+def downloads(name: str, obj: dict, doc_name: str, prefix: str = "") -> None:
     formats = exports.formats_for(name)
     columns = st.columns(len(formats))
     for column, fmt in zip(columns, formats, strict=True):
@@ -421,7 +422,7 @@ def downloads(name: str, obj: dict, doc_name: str) -> None:
             content,
             file_name=filename,
             mime=mime,
-            key=f"{name}-{fmt}",
+            key=f"{prefix}{name}-{fmt}",
         )
 
 
@@ -449,7 +450,24 @@ def history_tab(user: dict) -> None:
         store.runs_as_csv(user_id=user["id"]),
         file_name="my_runs.csv",
         mime="text/csv",
+        key="history-csv",
     )
+
+    with st.expander("Open a past run"):
+        labels = {
+            run["id"]: f"{run['created_at'][:16].replace('T', ' ')} - {run['doc_name']}"
+            for run in runs
+        }
+        chosen = st.selectbox("Run", options=list(labels), format_func=labels.get)
+        if st.button("Show it", key="open-run"):
+            st.session_state["open_run"] = chosen
+
+    if st.session_state.get("open_run"):
+        past = store.get_run(st.session_state["open_run"], user_id=user["id"])
+        if past is None:
+            st.info("That run is no longer available.")
+        else:
+            show_result(past, past.get("doc_name", ""), prefix=f"past-{past['id']}-")
 
 
 # --- admin ------------------------------------------------------------------

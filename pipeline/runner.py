@@ -451,8 +451,32 @@ def build_context(chunks: list[str], facts: list[str], numbers: list[str]) -> st
 
     room = MAX_CONTEXT_CHARS - len("\n\n".join(head)) - len("SOURCE TEXT:\n") - 2
     room = max(MIN_SOURCE_CHARS, room)
-    text = "\n\n".join(chunks)[:room]
-    return "\n\n".join([*head, "SOURCE TEXT:\n" + text])
+    return "\n\n".join([*head, "SOURCE TEXT:\n" + sample_text(chunks, room)])
+
+
+def sample_text(chunks: list[str], room: int) -> str:
+    """As much of the document as fits, from the start, middle and end.
+
+    Taking the first "room" characters meant a long document reached the writer
+    as its opening pages only: the conclusion was never in the prompt. Now the
+    budget is split across four evenly spaced points in the document.
+    """
+    whole = "\n\n".join(chunks)
+    if len(whole) <= room:
+        return whole
+
+    picks = 4
+    share = max(200, room // picks)
+    last = len(chunks) - 1
+    indexes = [round(i * last / (picks - 1)) for i in range(picks)]
+    pieces: list[str] = []
+    for index in dict.fromkeys(indexes):
+        piece = chunks[index][:share]
+        cut = piece.rfind(" ")
+        if cut > share // 2:
+            piece = piece[:cut]
+        pieces.append(piece.strip())
+    return "\n\n".join(pieces)
 
 
 def _translation_source(results: dict, text: str) -> str:

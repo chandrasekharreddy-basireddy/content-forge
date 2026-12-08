@@ -257,3 +257,12 @@ def test_the_admin_overview_works_before_any_account_exists(temp_db):
     overview = store.admin_overview(db_path=temp_db)
     assert overview["users"] == 0
     assert overview["per_user"] == []
+
+
+def test_a_run_can_only_be_opened_by_its_owner(temp_db):
+    """The History tab reopens a past run, so get_run must check the owner."""
+    store.save_run(sample_record("run-a"), db_path=temp_db, user_id="user-a")
+
+    assert store.get_run("run-a", db_path=temp_db, user_id="user-a") is not None
+    assert store.get_run("run-a", db_path=temp_db, user_id="user-b") is None
+    assert store.get_run("missing", db_path=temp_db, user_id="user-a") is None

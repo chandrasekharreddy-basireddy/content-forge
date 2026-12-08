@@ -8,6 +8,7 @@ import json
 import logging
 import sqlite3
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 
 import requests
@@ -21,6 +22,15 @@ COLUMNS = (
     "avg_score, cost_inr, tokens_in, tokens_out, duration_ms, depth, payload, "
     "user_id, outputs"
 )
+
+CREATE_CACHE = """
+CREATE TABLE IF NOT EXISTS extract_cache (
+    key        TEXT PRIMARY KEY,
+    facts      TEXT NOT NULL,
+    numbers    TEXT NOT NULL,
+    created_at TEXT NOT NULL
+)
+"""
 
 CREATE_TABLE = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -54,6 +64,7 @@ def connect(db_path: Path | None = None) -> sqlite3.Connection:
     connection.execute("PRAGMA journal_mode=WAL")
     connection.execute("PRAGMA busy_timeout=30000")
     connection.execute(CREATE_TABLE)
+    connection.execute(CREATE_CACHE)
     _migrate(connection)
     connection.commit()
     return connection
@@ -448,3 +459,35 @@ def admin_overview(db_path: Path | None = None) -> dict:
         "per_user": safe(per_user, []),
         "recent": safe(lambda db_path: list_runs(limit=25, db_path=db_path, all_users=True), []),
     }
+
+
+def cache_get(key: str, db_path: Path | None = None) -> dict | None:
+    """Facts extracted earlier for the same text and settings, or None."""
+    with closing(connect(db_path)) as connection:
+        row = connection.execute(
+            "SELECT facts, numbers FROM extract_cache WHERE key = ?", (key,)
+        ).fetchone()
+    if row is None:
+        return None
+    try:
+        return {"facts": json.loads(row["facts"]), "numbers": json.loads(row["numbers"])}
+    except ValueError:
+        return None
+
+
+def cache_put(key: str, facts: list[str], numbers: list[str], db_path: Path | None = None) -> None:
+    """Remember one group's facts, so a second run does not pay for it again."""
+    try:
+        with closing(connect(db_path)) as connection, connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO extract_cache (key, facts, numbers, created_at) "
+                "VALUES (?,?,?,?)",
+                (
+                    key,
+                    json.dumps(facts, ensure_ascii=False),
+                    json.dumps(numbers, ensure_ascii=False),
+                    datetime.now(UTC).isoformat(timespec="seconds"),
+                ),
+            )
+    except sqlite3.Error as exc:
+        log.warning("could not cache facts: %s", exc)

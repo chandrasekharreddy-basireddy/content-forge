@@ -2,7 +2,6 @@
 # One prompt, six outputs. The output-specific rules live in {rules} so the
 # prompt stays in one place instead of drifting across six files.
 id: write
-model: strong
 
 system: |
   You are the writer in a document-to-content pipeline. You produce ONE output
@@ -27,7 +26,7 @@ user: |
   Depth: {depth}
   {feedback}
 
-  Source text, part {part} of {parts}:
+  Source text:
   """
   {chunk}
   """

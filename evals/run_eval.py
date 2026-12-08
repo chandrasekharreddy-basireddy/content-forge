@@ -202,15 +202,75 @@ def write_csv(rows: list[dict]) -> None:
     print(f"Saved {len(rows)} rows to {RESULTS.relative_to(ROOT)}")
 
 
+def quality(outputs: list[str], limit: int = 0, use_fake: bool = False) -> None:
+    """Run whole pipelines and check each output against the rules.
+
+    ROUGE needs a reference summary, so it only covers one output. Everything
+    else is checkable without a reference: is the object the right shape, are
+    its numbers in the document, does it have the number of items it was asked
+    for. This is the measurement the other five outputs never had.
+    """
+    from pipeline import checks, ingest, runner, schemas
+
+    call = None
+    if use_fake:
+        sys.path.insert(0, str(ROOT / "tests"))
+        from fakes import FakeModel  # noqa: PLC0415
+
+        call = FakeModel(scores=[5] * 60)
+
+    documents = sorted((ROOT / "evals" / "testset").glob("*.txt"))
+    if limit:
+        documents = documents[:limit]
+
+    print(f"\n{'document':<30} {'output':<11} {'shape':<6} {'numbers':<8} {'count':<6} {'status'}")
+    print("-" * 78)
+    tally: dict[str, list[int]] = {}
+    for path in documents:
+        text = ingest.read_document(path.name, path.read_bytes())
+        record = runner.run(
+            path.name, text, outputs=outputs, call=call or llm.chat
+        )
+        for name, item in record["outputs"].items():
+            obj = item["object"]
+            shape = bool(obj) and schemas.validate(name, obj)[0]
+            bad = checks.unsourced_numbers(obj, text, name) if obj else []
+            wanted = checks.expected_count(name, record["plan"]["depth"])
+            found = len(obj.get(checks.ITEM_KEYS[name], [])) if obj and name in checks.ITEM_KEYS else 0
+            count_ok = not wanted or abs(found - wanted) <= 1
+            print(
+                f"{path.stem[:29]:<30} {name:<11} {'ok' if shape else 'BAD':<6} "
+                f"{'ok' if not bad else str(len(bad)) + ' bad':<8} "
+                f"{'ok' if count_ok else f'{found}/{wanted}':<6} {item['status']}"
+            )
+            tally.setdefault(name, []).append(int(shape and not bad and count_ok))
+
+    print("-" * 78)
+    for name, results in tally.items():
+        passed = sum(results)
+        print(f"{name:<11} {passed}/{len(results)} runs passed every check")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Score the pipeline against references.")
     parser.add_argument("--limit", type=int, default=0, help="only the first N documents")
     parser.add_argument("--fake", action="store_true", help="run offline with a fake model")
     parser.add_argument("--translate", action="store_true", help="also translate summaries")
+    parser.add_argument(
+        "--outputs",
+        nargs="+",
+        metavar="NAME",
+        help="run whole pipelines and check these outputs instead of scoring summaries "
+        "(quiz, flashcards, report, slides, summary)",
+    )
     args = parser.parse_args()
 
     if not args.fake and not config.has_api_key():
         print("No SARVAM_API_KEY set. Use --fake to check the harness offline.")
+        return
+
+    if args.outputs:
+        quality(args.outputs, limit=args.limit, use_fake=args.fake)
         return
 
     rows, pairs = evaluate(limit=args.limit, use_fake=args.fake, translate=args.translate)

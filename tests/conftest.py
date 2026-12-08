@@ -40,7 +40,13 @@ def pin_config(monkeypatch):
         "MAX_UPLOAD_BYTES": 10 * 1024 * 1024,
         # The fake model writes numbers the fixture text does not contain, so
         # the grounding check is pinned off here and tested on its own.
-        "GROUNDING_CHECK": False,
+        "GROUNDING_CHECK": True,
+        # The extraction cache is shared across tests otherwise: the first test
+        # to run a document would answer for every later one.
+        "CACHE_FACTS": False,
+        # The fake model keeps state, so the groups go out one at a time.
+        "EXTRACT_WORKERS": 1,
+        "RUN_TIMEOUT_S": 600,
         "DB_PATH": Path(__file__).resolve().parent.parent / "data" / "test.db",
         "OUTPUT_DIR": Path(__file__).resolve().parent.parent / "outputs",
         "TZ_OFFSET_MINUTES": 330,

@@ -18,6 +18,11 @@ import requests
 
 from . import config
 
+# One session for the whole process: a run makes up to forty calls, and a
+# fresh TCP and TLS handshake for each one is most of the latency on a short
+# document.
+_session = requests.Session()
+
 
 class LLMError(Exception):
     """Raised when a model call cannot be completed after retrying."""
@@ -110,7 +115,7 @@ def chat(
 
     for attempt in range(attempts + 1):
         try:
-            response = requests.post(
+            response = _session.post(
                 config.CHAT_URL,
                 headers=_headers(),
                 json=body,
@@ -219,7 +224,7 @@ def _translate_one(body: dict, retries: int | None) -> str:
 
     for attempt in range(attempts + 1):
         try:
-            response = requests.post(
+            response = _session.post(
                 config.TRANSLATE_URL,
                 headers=_headers(),
                 json=body,

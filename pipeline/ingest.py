@@ -133,11 +133,16 @@ def clean_text(text: str) -> str:
     # "informa-\ntion" -> "information". Only when a real word is split.
     text = re.sub(r"(\w)-\n(\w)", r"\1\2", text)
 
-    # A single newline inside a paragraph is a line break, not a paragraph.
+    # A single newline inside a paragraph is a line break, not a paragraph -
+    # except where it is structure. Flattening a bullet list, a heading or a
+    # table row destroys the shape the planner and the extractor read.
+    text = re.sub(r"\n(?=[ \t]*(?:[-*\u2022]|\d+[.)]\s|#|\|))", "\x00", text)
     text = re.sub(r"(?<!\n)\n(?!\n)", " ", text)
+    text = text.replace("\x00", "\n")
 
     # Collapse runs of spaces and of blank lines.
     text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r"[ \t]+\n", "\n", text)  # no trailing space before a break
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 

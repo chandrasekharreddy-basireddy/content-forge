@@ -207,14 +207,19 @@ def build_tab(user: dict) -> None:
         )
 
     with right:
-        st.markdown("**What to produce**")
+        auto_plan = st.checkbox(
+            "Let the planner choose the outputs",
+            value=False,
+            help="Off: you pick. On: the planner reads the document and picks.",
+        )
         chosen = st.multiselect(
             "Outputs",
             options=OUTPUT_CHOICES,
             default=["summary", "quiz", "flashcards"],
             format_func=lambda name: schemas.spec(name)["label"],
-            label_visibility="collapsed",
+            disabled=auto_plan,
         )
+        depth = st.selectbox("Depth", options=["auto", "short", "standard", "deep"], index=0)
         translate = st.checkbox("Also translate the summary", value=False)
         language = st.selectbox(
             "Language", options=list(LANGUAGES), index=0, disabled=not translate
@@ -265,8 +270,12 @@ def build_tab(user: dict) -> None:
     with st.expander("Preview the extracted text"):
         st.text(text[:2000] + ("..." if len(text) > 2000 else ""))
 
-    if st.button("Transform", type="primary", disabled=not chosen):
-        result = run_pipeline(user, uploaded.name, text, chosen, translate, language)
+    ready = auto_plan or bool(chosen)
+    if st.button("Transform", type="primary", disabled=not ready):
+        result = run_pipeline(
+            user, uploaded.name, text, chosen, translate, language,
+            auto_plan=auto_plan, depth=depth,
+        )
         if result:
             st.session_state["last_run"] = result
             st.session_state["last_doc"] = uploaded.name
@@ -276,7 +285,9 @@ def build_tab(user: dict) -> None:
         show_result(st.session_state["last_run"], st.session_state.get("last_doc", ""))
 
 
-def run_pipeline(user, doc_name, text, chosen, translate, language) -> dict | None:
+def run_pipeline(
+    user, doc_name, text, chosen, translate, language, auto_plan=False, depth="auto"
+) -> dict | None:
     progress = st.status("Starting...", expanded=True)
     lines: list[str] = []
 
@@ -289,7 +300,8 @@ def run_pipeline(user, doc_name, text, chosen, translate, language) -> dict | No
         result = runner.run(
             doc_name=doc_name,
             text=text,
-            outputs=chosen,
+            outputs=None if auto_plan else chosen,
+            depth=None if depth == "auto" else depth,
             translate_to=LANGUAGES[language] if translate else None,
             on_event=on_event,
         )
@@ -332,6 +344,11 @@ def show_result(result: dict, doc_name: str, prefix: str = "") -> None:
         f"Depth: {result['plan']['depth']}. "
         f"Took {result['duration_ms'] / 1000:.1f}s across {result['usage']['calls']} calls."
     )
+    if result.get("critic_shares_model"):
+        st.caption(
+            "The critic is the same model as the writer, so it agrees with it more often. "
+            "Set LLM_MODEL_CRITIC to a different model to change that."
+        )
 
     for name, item in result["outputs"].items():
         label = schemas.spec(name)["label"]
@@ -351,8 +368,9 @@ def show_result(result: dict, doc_name: str, prefix: str = "") -> None:
             if item["defects"]:
                 shown = [d[:180] + ("..." if len(d) > 180 else "") for d in item["defects"][:3]]
                 more = len(item["defects"]) - len(shown)
+                label = "Still flagged" if item["status"] != "ok" else "Critic notes"
                 st.caption(
-                    "Still flagged: " + " | ".join(shown) + (f" (+{more} more)" if more else "")
+                    f"{label}: " + " | ".join(shown) + (f" (+{more} more)" if more else "")
                 )
 
             preview(name, item["object"])
@@ -367,6 +385,7 @@ def show_result(result: dict, doc_name: str, prefix: str = "") -> None:
                     "Download .txt",
                     translation["text"].encode("utf-8"),
                     file_name=f"translation_{translation['language']}.txt",
+                    key=f"{prefix}translation",
                 )
             else:
                 st.error(translation.get("error") or "translation failed")

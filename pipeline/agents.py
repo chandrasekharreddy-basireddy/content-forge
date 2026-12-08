@@ -203,6 +203,7 @@ def plan(
     doc_name: str,
     chunks: list[str],
     allowed: list[str],
+    facts: list[str] | None = None,
     call: Call = llm.chat,
 ) -> tuple[dict, dict]:
     """Ask the planner what to build. Returns (plan, usage).
@@ -217,6 +218,7 @@ def plan(
     preview = "\n\n".join(chunks)[:2500]
     structure = describe_structure(chunks)
 
+    facts = facts or []
     messages = build_messages(
         "plan",
         allowed=", ".join(allowed),
@@ -225,6 +227,10 @@ def plan(
         chunks=len(chunks),
         structure=structure,
         preview=preview,
+        fact_count=len(facts),
+        # The planner ran after extraction all along but never saw the result,
+        # so it planned from the opening of the document only.
+        facts="\n".join(f"- {fact}" for fact in facts[:25]) or "- none",
     )
 
     text, usage = call(messages, model="fast", json_schema=PLAN_SCHEMA)
@@ -249,25 +255,32 @@ def plan(
 def write(
     output: str,
     chunk: str,
-    part: int,
-    parts: int,
     depth: str = "standard",
     feedback: str = "",
+    previous_draft: dict | None = None,
     call: Call = llm.chat,
 ) -> tuple[dict, dict]:
     """Draft one output from one chunk. Returns (object, usage).
 
-    "feedback" carries the critic's defects back in on a repair pass, which is
-    the whole mechanism behind the loop in runner.py.
+    "feedback" carries the critic's defects back in on a repair pass. Each call
+    is stateless, so the rejected draft goes with them: without it a repair is
+    a blind rewrite that loses the parts that were already right.
     """
     if output not in OUTPUT_RULES:
         raise AgentError(f"no writing rules for output '{output}'")
 
     feedback_block = ""
     if feedback:
+        prior = ""
+        if previous_draft is not None:
+            prior = (
+                "\nThe draft that was rejected:\n"
+                + json.dumps(previous_draft, ensure_ascii=False, indent=2)[:DRAFT_LIMIT]
+            )
         feedback_block = (
-            "A previous draft was rejected. Fix exactly these defects and keep "
-            f"everything that was already correct:\n{feedback}"
+            "A previous draft was rejected. Fix exactly these defects, keep "
+            f"everything that was already correct, and change nothing else.{prior}"
+            f"\nDefects:\n{feedback}"
         )
 
     messages = build_messages(
@@ -277,8 +290,6 @@ def write(
         depth=depth,
         target=target_line(output, depth),
         feedback=feedback_block,
-        part=part,
-        parts=parts,
         chunk=chunk,
     )
 
@@ -301,9 +312,17 @@ def critique(
     draft: dict,
     source: str,
     depth: str = "standard",
+    grounding: str | None = None,
     call: Call = llm.chat,
 ) -> tuple[dict, dict]:
-    """Score a draft against its source. Returns (critique, usage)."""
+    """Score a draft against its source. Returns (critique, usage).
+
+    "source" is what the critic reads, which is capped so the prompt fits.
+    "grounding" is the full document for the number check: a fact from the end
+    of a long document must not look invented just because the critic's copy
+    was cut off.
+    """
+    corpus = grounding if grounding is not None else source
     messages = build_messages(
         "critique",
         output=output,
@@ -335,9 +354,11 @@ def critique(
                 score = 3
             verdict = "revise"
 
-        missing = checks.unsourced_numbers(draft, source)
+        missing = checks.unsourced_numbers(draft, corpus, output)
         if missing:
-            defects = checks.grounding_defects(draft, source, existing=defects) + defects
+            defects = checks.grounding_defects(
+                draft, corpus, existing=defects, output=output
+            ) + defects
             if score > 2:
                 score = 2
             verdict = "revise"

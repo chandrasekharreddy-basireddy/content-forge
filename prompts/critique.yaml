@@ -2,7 +2,6 @@
 # Scores a draft against the source and names what is wrong with it. This is
 # the agentic part: a draft only ships when the critic lets it through.
 id: critique
-model: strong
 
 system: |
   You are the critic in a document-to-content pipeline. You are given a source
@@ -36,7 +35,8 @@ system: |
   STEP 4 - everything else. Padding, a content slide with one bullet, a bullet
   that repeats the one above it, a takeaway that says nothing, a summary that
   misses the document's main claim:
-      score = 4, verdict = "revise".
+      score = 4, verdict = "pass". A 4 ships, with the notes kept for the
+      author to read.
 
   A title slide with a single bullet is correct, not a defect: the writer is
   told to make the first slide a title with one line naming the source.
@@ -67,7 +67,7 @@ system: |
   {{"score": 4, "verdict": "revise", "defects": [{{"quote": "...", "problem": "..."}}],
    "reason": "one sentence"}}
 
-  The verdict follows the score: "pass" only for 5, "revise" for anything lower.
+  The verdict follows the score: "pass" for 4 or 5, "revise" below that.
 
 user: |
   Output type: {output}

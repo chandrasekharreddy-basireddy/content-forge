@@ -9,17 +9,25 @@ material, and a number is checkable without judgement.
 
 import re
 
-# A number as it appears in prose, with an optional magnitude suffix:
-# 174.55, 2,245, 14%, 78K, 2.90M, 3 lakh.
-NUMBER = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s?(k|m|b|crore|lakh|l)?\b", re.IGNORECASE)
+# A number as it appears in prose: 174.55, 2,245, 14%, 78K, 2.90M, 3 lakh.
+# A letter suffix has to be attached ("78K"), because "5 m" is five metres and
+# "10 l" is ten litres, not five million and ten lakh. Word suffixes may have
+# a space.
+NUMBER = re.compile(
+    r"(\d[\d,]*(?:\.\d+)?)"
+    r"(\s?(?:crore|crores|lakh|lakhs))?"
+    r"([kKmMbB])?"
+    r"\b"
+)
 
 SUFFIX = {
     "k": 1_000,
     "m": 1_000_000,
     "b": 1_000_000_000,
-    "l": 100_000,
     "lakh": 100_000,
+    "lakhs": 100_000,
     "crore": 10_000_000,
+    "crores": 10_000_000,
 }
 
 
@@ -33,7 +41,7 @@ def _scan(text: str) -> list[tuple[str, float, bool, str]]:
     found: list[tuple[str, float, bool, str]] = []
     for match in NUMBER.finditer(text or ""):
         raw = match.group(1)
-        suffix = (match.group(2) or "").lower()
+        suffix = (match.group(2) or "").strip().lower() or (match.group(3) or "").lower()
         cleaned = raw.replace(",", "").rstrip(".")
         if not cleaned:
             continue
@@ -82,29 +90,47 @@ def _appears(draft: tuple, source: list[tuple]) -> bool:
     return False
 
 
-def text_of(draft) -> str:
+def text_of(draft, output: str | None = None) -> str:
     """All the STRING values in a draft, flattened.
 
     Keys are structure, not content. So are numbers that are not prose:
     `"answer_index": 0` is a position in a list, not a claim about the world,
     and treating it as one made every quiz with a first-option answer look
     fabricated. Only strings are searched.
+
+    For a quiz, only the question, the correct option and the explanation are
+    claims about the document. The three distractors are supposed to be wrong,
+    so a numeric one (a date, a percentage) is not a fabrication and must not
+    be grounded.
     """
+    if output == "quiz" and isinstance(draft, dict):
+        parts: list[str] = []
+        for question in draft.get("questions") or []:
+            if not isinstance(question, dict):
+                continue
+            parts.append(str(question.get("question", "")))
+            options = question.get("options")
+            index = question.get("answer_index")
+            if isinstance(options, list) and isinstance(index, int) and 0 <= index < len(options):
+                parts.append(str(options[index]))
+            parts.append(str(question.get("explanation", "")))
+        return " ".join(parts)
+
     if isinstance(draft, dict):
-        return " ".join(text_of(value) for value in draft.values())
+        return " ".join(text_of(value, output) for value in draft.values())
     if isinstance(draft, list):
-        return " ".join(text_of(item) for item in draft)
+        return " ".join(text_of(item, output) for item in draft)
     return draft if isinstance(draft, str) else ""
 
 
-def unsourced_numbers(draft, source: str) -> list[str]:
+def unsourced_numbers(draft, source: str, output: str | None = None) -> list[str]:
     """Numbers in the draft that appear nowhere in the source, in order.
 
     Returns the values, deduplicated, so the defect line can name them.
     """
     source_numbers = _scan(source)
     missing: list[str] = []
-    for item in _scan(text_of(draft)):
+    for item in _scan(text_of(draft, output)):
         if _appears(item, source_numbers):
             continue
         if item[0] not in missing:
@@ -124,7 +150,9 @@ def defect_line(values: list[str]) -> str:
     )
 
 
-def grounding_defects(draft, source: str, existing: list[str] | None = None) -> list[str]:
+def grounding_defects(
+    draft, source: str, existing: list[str] | None = None, output: str | None = None
+) -> list[str]:
     """Defect lines for unsourced numbers, skipping ones already reported.
 
     The critic often names the same figure itself, and a review that lists one
@@ -132,7 +160,7 @@ def grounding_defects(draft, source: str, existing: list[str] | None = None) -> 
     text, so a figure like 4 is not hidden by a sentence that happens to
     contain a 4.
     """
-    missing = unsourced_numbers(draft, source)
+    missing = unsourced_numbers(draft, source, output)
     if not missing:
         return []
 
@@ -161,10 +189,9 @@ def expected_count(output: str, depth: str = "standard") -> int | None:
     return ITEM_COUNTS.get(output, {}).get(depth)
 
 
-# The writer is asked for 120-180 words of summary, and a run once produced
-# 320 words of numeric dump that the critic still passed, so the range is
-# checked here rather than trusted.
-SUMMARY_WORDS = (80, 220)
+# The writer is asked for a different length at each depth, so the ceiling has
+# to move with it. One ceiling of 220 penalised every compliant deep summary.
+SUMMARY_WORDS = {"short": (60, 140), "standard": (80, 220), "deep": (140, 260)}
 
 
 def length_defects(output: str, draft, depth: str = "standard") -> list[str]:
@@ -182,7 +209,7 @@ def length_defects(output: str, draft, depth: str = "standard") -> list[str]:
         prose = str(draft.get("summary", ""))
         words = len(prose.split())
         bullets = draft.get("bullets")
-        low, high = SUMMARY_WORDS
+        low, high = SUMMARY_WORDS.get(depth, SUMMARY_WORDS["standard"])
         # A list document legitimately needs one bullet per item, and one bullet
         # per item needs room. Judging it by the prose limit alone is what made
         # a ten-project summary "a dump".

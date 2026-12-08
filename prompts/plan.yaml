@@ -1,7 +1,6 @@
 # Agent 1: the planner.
 # Decides which outputs this particular document deserves, and how deep to go.
 id: plan
-model: fast
 
 system: |
   You are the planner in a document-to-content pipeline.
@@ -36,6 +35,9 @@ user: |
   Document name: {doc_name}
   Document size: {words} words, split into {chunks} chunks
   Detected structure: {structure}
+
+  What the extractor found across the whole document ({fact_count} facts):
+  {facts}
 
   The first part of the document follows. The size above is the WHOLE document;
   this extract is only its opening, so do not assume that the rest is missing

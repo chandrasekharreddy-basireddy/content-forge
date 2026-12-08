@@ -93,6 +93,14 @@ The account is created the first time the app starts, and the password follows
 whatever is in the settings. Leave both blank and no admin exists, which is the
 right default for a fresh clone.
 
+### What you can change while running it
+
+- **Let the planner choose the outputs** - off, you pick from the list; on, the
+  planner reads the document (and the extracted facts) and picks.
+- **Depth** - auto, short, standard or deep. Depth decides how many items each
+  output gets.
+- **Also translate the summary** - Hindi, Tamil, Telugu and seven more.
+
 ## 4. Technologies
 
 | Layer | Used |
@@ -173,7 +181,7 @@ pipeline/
   runner.py            the workflow: chunk -> facts -> plan -> write -> critique
   exports.py           Markdown, Word, PowerPoint, CSV and JSON exports
   widgets.py           the interactive quiz, flashcard and slide views
-  store.py             SQLite run log, per-user history, admin queries
+  store.py             SQLite run log, per-user history, admin queries, fact cache
   auth.py              accounts, password hashing, the admin flag
 prompts/               five YAML prompts
 scripts/cli.py         run the pipeline from a terminal

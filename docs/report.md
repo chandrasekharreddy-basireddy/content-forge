@@ -269,7 +269,40 @@ What the build established, and what can be checked without a key:
   contain, and the length check rejects a summary over 220 words, or over 320
   when the source is a list.
 
-## 9. Implementation notes
+## 9. What changed after the orchestration audit
+
+A second review looked at the orchestration boundaries only: the hand-offs
+between extractor, planner, writer, critic and exporter. Fourteen findings, and
+the fixes that mattered most:
+
+- **Repairs are no longer blind.** Each model call is stateless, so the writer
+  never saw the draft it was being asked to fix. The rejected JSON now goes back
+  with the defects, which is the difference between a repair and a rewrite.
+- **The number check reads the whole document.** The critic's copy of the source
+  is capped so the prompt fits, and the number check was using that capped copy,
+  so a fact from the end of a long document looked invented. The check now scans
+  the full text, and the critic reads evenly spaced windows instead of the
+  opening.
+- **A quiz's wrong options are not grounded.** Three distractors are meant to be
+  wrong, and a numeric one used to be reported as a fabrication and cap the
+  score at 2. Only the question, the correct option and the explanation are
+  checked now.
+- **Units are parsed properly.** "5 m" was read as five million and "10 l" as
+  ten lakh; a letter suffix now has to be attached.
+- **The planner runs in the app.** It was dead code in the web UI because the
+  app always passed an explicit output list. There is a toggle and a depth
+  selector now, and the planner sees the extracted facts instead of the first
+  2,500 characters.
+- **A run has a budget.** Extraction groups go out three at a time over one
+  HTTP session, and the run stops starting new work at its time limit instead of
+  holding the page open.
+- **Extracted facts are cached** by text and settings, so running a second
+  output on the same document no longer pays for extraction again.
+- **Grounding is tested.** The check was pinned off in the test suite and in CI;
+  it is on everywhere now, and the fake model quotes the document so a false
+  positive is a real failure.
+
+## 10. Implementation notes
 
 About 3,700 lines of Python: eleven pipeline modules, the Streamlit app and a
 terminal runner, plus 169 tests and CI on two Python versions. Two files are
@@ -282,7 +315,7 @@ The app shows the cost of every run and totals it in the History tab. A draft
 that needs two repairs costs about three times as much as one that passes first
 time, because it is written three times.
 
-## 10. Limitations and future work
+## 11. Limitations and future work
 
 - **Scanned PDFs.** There is no OCR. A PDF without a text layer is rejected with
   a message rather than producing an empty run.
@@ -304,7 +337,7 @@ Future work, in the order it would be worth doing: response caching, a second
 model as critic, a proper multilingual evaluation set, and a per-user quota so
 the app can be shared without sharing one API key.
 
-## 11. Running the project
+## 12. Running the project
 
 ```bash
 pip install -r requirements.txt

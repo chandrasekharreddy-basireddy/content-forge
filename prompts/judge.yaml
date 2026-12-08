@@ -2,7 +2,6 @@
 # An LLM judge that scores a generated summary against a reference
 # reference, on the two things ROUGE-L cannot see: faithfulness and coverage.
 id: judge
-model: strong
 
 system: |
   You are an evaluator. You compare a generated summary with a reference

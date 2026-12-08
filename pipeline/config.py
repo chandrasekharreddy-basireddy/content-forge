@@ -129,6 +129,19 @@ MAX_REPAIRS = int(_num("MAX_REPAIRS", 2))
 
 DEFAULT_OUTPUTS = ["summary", "quiz", "flashcards", "report", "slides"]
 
+# Reuse extracted facts for a document that has been seen before. Off in the
+# tests, so a fake model cannot leak its facts into the next test.
+CACHE_FACTS = (_secret("CACHE_FACTS") or "true").strip().lower() not in (
+    "0", "false", "no", ""
+)
+
+# Seconds a single run may take before it stops starting new work.
+RUN_TIMEOUT_S = int(_num("RUN_TIMEOUT_S", 240))
+
+# Extraction groups are independent, so they can go out together. Set to 1 to
+# force one call at a time.
+EXTRACT_WORKERS = int(_num("EXTRACT_WORKERS", 3))
+
 # Runs one account may make in a day. 0 means no limit. The admin account is
 # never limited, so the owner can always demonstrate the app.
 RUNS_PER_DAY = int(_num("RUNS_PER_DAY", 20))

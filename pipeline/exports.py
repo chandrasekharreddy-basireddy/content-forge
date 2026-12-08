@@ -160,6 +160,23 @@ def pptx_bytes(output: str, obj: dict, doc_name: str = "") -> bytes:
             }
             for s in obj.get("sections", [])
         ]
+    elif output == "quiz":
+        # One slide per question, with the answer on the slide as a note.
+        slides = [
+            {
+                "title": f"Q{number}. {q.get('question', '')}",
+                "bullets": [
+                    f"{chr(65 + index)}. {option}" for index, option in enumerate(q.get("options", []))
+                ],
+                "notes": _answer_note(q),
+            }
+            for number, q in enumerate(obj.get("questions", []), start=1)
+        ] or [{"title": "Quiz", "bullets": []}]
+    elif output == "flashcards":
+        slides = [
+            {"title": str(card.get("front", "")), "bullets": [str(card.get("back", ""))]}
+            for card in obj.get("cards", [])
+        ] or [{"title": "Flashcards", "bullets": []}]
     else:
         slides = [{"title": schemas.spec(output)["label"], "bullets": []}]
 
@@ -193,6 +210,17 @@ def pptx_bytes(output: str, obj: dict, doc_name: str = "") -> bytes:
     buffer = io.BytesIO()
     presentation.save(buffer)
     return buffer.getvalue()
+
+
+def _answer_note(question: dict) -> str:
+    """The correct option and the explanation, for the speaker notes."""
+    options = question.get("options") or []
+    index = question.get("answer_index")
+    answer = ""
+    if isinstance(index, int) and 0 <= index < len(options):
+        answer = f"Answer: {chr(65 + index)}. {options[index]}"
+    explanation = str(question.get("explanation", "")).strip()
+    return f"{answer} {explanation}".strip()
 
 
 def csv_safe(value) -> str:

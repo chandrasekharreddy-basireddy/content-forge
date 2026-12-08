@@ -1,6 +1,6 @@
 """Tests for the Sarvam client.
 
-No network here: requests.post is replaced with a stub that records the body
+No network here: the session post is replaced with a stub that records the body
 it was given. That makes the important guarantees checkable:
 
   - max_tokens is always sent (the API default of 2048 truncates quizzes)
@@ -50,7 +50,7 @@ def sent(monkeypatch):
         calls.append({"url": url, "headers": headers, "body": json})
         return FakeResponse(200, reply())
 
-    monkeypatch.setattr(llm.requests, "post", fake_post)
+    monkeypatch.setattr(llm._session, "post", fake_post)
     return calls
 
 
@@ -97,7 +97,7 @@ def test_a_429_is_retried_then_succeeds(monkeypatch):
     def fake_post(*args, **kwargs):
         return responses.pop(0)
 
-    monkeypatch.setattr(llm.requests, "post", fake_post)
+    monkeypatch.setattr(llm._session, "post", fake_post)
     text, _ = llm.chat([{"role": "user", "content": "hi"}])
     assert text == "ok"
     assert responses == []
@@ -111,7 +111,7 @@ def test_a_400_fails_immediately(monkeypatch):
         attempts.append(1)
         return FakeResponse(400, {"error": "bad model id"})
 
-    monkeypatch.setattr(llm.requests, "post", fake_post)
+    monkeypatch.setattr(llm._session, "post", fake_post)
     with pytest.raises(llm.LLMError) as error:
         llm.chat([{"role": "user", "content": "hi"}])
     assert "400" in str(error.value)
@@ -121,7 +121,7 @@ def test_a_400_fails_immediately(monkeypatch):
 def test_giving_up_after_the_retry_budget(monkeypatch):
     monkeypatch.setattr(llm.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(
-        llm.requests, "post", lambda *a, **k: FakeResponse(503, {"error": "down"})
+        llm._session, "post", lambda *a, **k: FakeResponse(503, {"error": "down"})
     )
     with pytest.raises(llm.LLMError) as error:
         llm.chat([{"role": "user", "content": "hi"}], retries=1)
@@ -170,7 +170,7 @@ def test_translate_posts_each_chunk_and_joins_the_reply(monkeypatch):
         bodies.append({"url": url, "body": json})
         return FakeResponse(200, {"translated_text": "अनुवाद", "source_language_code": "en-IN"})
 
-    monkeypatch.setattr(llm.requests, "post", fake_post)
+    monkeypatch.setattr(llm._session, "post", fake_post)
     result = llm.translate("Hello there. " * 200, target_language="hi-IN")
 
     assert result.startswith("अनुवाद")
@@ -182,7 +182,7 @@ def test_translate_posts_each_chunk_and_joins_the_reply(monkeypatch):
 
 def test_empty_translation_is_not_sent(monkeypatch):
     monkeypatch.setattr(
-        llm.requests, "post", lambda *a, **k: FakeResponse(200, {"translated_text": "x"})
+        llm._session, "post", lambda *a, **k: FakeResponse(200, {"translated_text": "x"})
     )
     assert llm.translate("   ") == ""
 
@@ -213,7 +213,7 @@ def test_a_network_error_is_retried_then_raised(monkeypatch):
         attempts.append(1)
         raise requests.ConnectionError("dns fail")
 
-    monkeypatch.setattr(llm.requests, "post", flaky)
+    monkeypatch.setattr(llm._session, "post", flaky)
     with pytest.raises(llm.LLMError) as error:
         llm.chat([{"role": "user", "content": "hi"}], retries=2)
     assert "network error" in str(error.value)
@@ -222,7 +222,7 @@ def test_a_network_error_is_retried_then_raised(monkeypatch):
 
 def test_a_reply_with_no_choices_is_an_error(monkeypatch):
     monkeypatch.setattr(
-        llm.requests, "post", lambda *a, **k: FakeResponse(200, {"nope": 1})
+        llm._session, "post", lambda *a, **k: FakeResponse(200, {"nope": 1})
     )
     with pytest.raises(llm.LLMError) as error:
         llm.chat([{"role": "user", "content": "hi"}])
@@ -232,7 +232,7 @@ def test_a_reply_with_no_choices_is_an_error(monkeypatch):
 def test_an_empty_completion_is_an_error_not_an_empty_draft(monkeypatch):
     """finish_reason "length" is the usual cause; say so instead of shipping ""."""
     monkeypatch.setattr(
-        llm.requests,
+        llm._session,
         "post",
         lambda *a, **k: FakeResponse(
             200,
@@ -255,7 +255,7 @@ def test_a_translation_400_is_not_retried(monkeypatch):
         attempts.append(1)
         return FakeResponse(400, {"error": "input too long"})
 
-    monkeypatch.setattr(llm.requests, "post", fake_post)
+    monkeypatch.setattr(llm._session, "post", fake_post)
     with pytest.raises(llm.LLMError):
         llm.translate("hello", target_language="hi-IN")
     assert len(attempts) == 1

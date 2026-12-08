@@ -6,11 +6,13 @@ Each output is produced on its own and fails on its own, so one bad quiz does
 not lose the summary that already worked.
 """
 
+import hashlib
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
-from . import agents, config, ingest, llm, schemas
+from . import agents, config, ingest, llm, schemas, store
 
 MAX_CONTEXT_CHARS = 7000  # what the writers actually see
 MAX_EVIDENCE_CHARS = 12000  # what the critic checks the numbers against
@@ -35,6 +37,7 @@ def run(
     on_event     optional callback, called with {"step","message"} for the UI
     """
     started = time.perf_counter()
+    deadline = started + config.RUN_TIMEOUT_S
     run_id = uuid.uuid4().hex[:12]
     trace: list[dict] = []
     usage_total = {
@@ -85,51 +88,90 @@ def run(
     groups = group_chunks(chunks)
     facts: list[str] = []
     numbers: list[str] = []
-    for index, chunk in enumerate(groups, start=1):
-        emit("extract", f"Reading part {index} of {len(groups)}")
-        step_started = time.perf_counter()
-        try:
-            result, usage = agents.extract(chunk, index, len(groups), call=call)
+    keys = [_cache_key(group) for group in groups]
+    cached = [store.cache_get(key) if config.CACHE_FACTS else None for key in keys]
 
-            # An empty fact set usually means the extractor gave up, not that
-            # the document is empty. Try once more before accepting it.
-            if not result["facts"]:
-                retry_started = time.perf_counter()
-                retry, retry_usage = agents.extract(chunk, index, len(groups), call=call)
+    def read_group(index: int):
+        """One extraction call. A worker never touches the UI or the trace."""
+        started_at = time.perf_counter()
+        try:
+            result, usage = agents.extract(groups[index], index + 1, len(groups), call=call)
+            return index, result, usage, _ms(started_at), None
+        except Exception as exc:  # noqa: BLE001 - one group must not end the run
+            return index, None, {}, _ms(started_at), exc
+
+    pending = [index for index, hit in enumerate(cached) if hit is None]
+    if pending:
+        emit("extract", f"Reading {len(groups)} part(s) of the document")
+    outcomes: dict[int, tuple] = {}
+    if len(pending) > 1 and config.EXTRACT_WORKERS > 1:
+        # The groups are independent, so they go out together. Recording and
+        # emitting happen below, in order, on the main thread.
+        with ThreadPoolExecutor(
+            max_workers=min(config.EXTRACT_WORKERS, len(pending))
+        ) as pool:
+            for outcome in pool.map(read_group, pending):
+                outcomes[outcome[0]] = outcome
+    else:
+        for index in pending:
+            outcomes[index] = read_group(index)
+
+    for index in range(len(groups)):
+        step = f"extract {index + 1}/{len(groups)}"
+        hit = cached[index]
+        if hit is not None:
+            facts.extend(hit["facts"])
+            numbers.extend(hit["numbers"])
+            record(step, "-", 0, {}, f"{len(hit['facts'])} facts, cached")
+            continue
+
+        _index, result, usage, ms, error = outcomes[index]
+        if error is not None:
+            # Losing one group's facts is survivable; losing the run is not.
+            record(step, "fast", ms, {}, f"skipped: {error}")
+            continue
+
+        # Record this call before deciding to retry: its tokens were spent
+        # whether or not the retry replaces the result.
+        record(step, "fast", ms, usage, f"{len(result['facts'])} facts")
+
+        # An empty fact set usually means the extractor gave up, not that the
+        # document is empty. Try once more before accepting it.
+        if not result["facts"]:
+            retry_started = time.perf_counter()
+            try:
+                retry, retry_usage = agents.extract(
+                    groups[index], index + 1, len(groups), call=call
+                )
                 record(
-                    f"extract {index}/{len(groups)} retry",
+                    f"{step} retry",
                     "fast",
                     _ms(retry_started),
                     retry_usage,
                     f"empty first time, {len(retry['facts'])} facts on retry",
                 )
                 if retry["facts"]:
-                    result, usage = retry, retry_usage
+                    result = retry
+            except Exception as exc:  # noqa: BLE001
+                record(f"{step} retry", "fast", _ms(retry_started), {}, f"retry failed: {exc}")
 
-            facts.extend(result["facts"])
-            numbers.extend(result["numbers"])
-            record(
-                f"extract {index}/{len(groups)}",
-                "fast",
-                _ms(step_started),
-                usage,
-                f"{len(result['facts'])} facts",
-            )
-        except Exception as exc:  # noqa: BLE001 - a bad step must not end the run
-            # Losing one chunk's facts is survivable; losing the run is not.
-            record(
-                f"extract {index}/{len(groups)}",
-                "fast",
-                _ms(step_started),
-                {},
-                f"skipped: {exc}",
-            )
+        facts.extend(result["facts"])
+        numbers.extend(result["numbers"])
+        if config.CACHE_FACTS and result["facts"]:
+            store.cache_put(keys[index], result["facts"], result["numbers"])
+
+    if not facts:
+        # Say so rather than quietly writing from raw text: everything
+        # downstream is weaker without facts.
+        emit("extract", "No facts came back; writing from the raw text")
+        record("extract", "-", 0, {}, "no facts extracted, run degraded")
 
     context = build_context(chunks, facts, numbers)
     # The critic checks the draft's numbers against the document itself, not
     # against the extractor's facts: otherwise an invented figure in the facts
     # would count as sourced.
-    evidence = "\n\n".join(chunks)[:MAX_EVIDENCE_CHARS]
+    evidence = sample_text(chunks, MAX_EVIDENCE_CHARS)
+    full_text = "\n\n".join(chunks)  # for the number check, never truncated
 
     # --- Step 3: plan ------------------------------------------------------
     emit("plan", "Planning the outputs")
@@ -144,7 +186,7 @@ def run(
         record("plan", "-", 0, {}, "skipped, outputs were given")
     else:
         try:
-            plan, usage = agents.plan(doc_name, chunks, allowed, call=call)
+            plan, usage = agents.plan(doc_name, chunks, allowed, facts=facts, call=call)
             plan["depth"] = depth or plan["depth"]
             record("plan", "fast", _ms(step_started), usage, plan["reason"][:120])
         except Exception as exc:  # noqa: BLE001 - a bad step must not end the run
@@ -158,12 +200,19 @@ def run(
     # --- Step 4: write, critique, repair - once per output -----------------
     results: dict[str, dict] = {}
     for output in plan["outputs"]:
+        if time.perf_counter() > deadline:
+            # Better a partial run than a page that never comes back.
+            results[output] = _failed(output, "the run reached its time limit before this output")
+            record("timeout", "-", 0, {}, f"stopped before {output}")
+            continue
         emit(output, f"Writing the {output}")
         results[output] = _produce(
             output=output,
             context=context,
             evidence=evidence,
+            full_text=full_text,
             depth=plan["depth"],
+            deadline=deadline,
             call=call,
             record=record,
             emit=emit,
@@ -217,8 +266,10 @@ def run(
     else:
         status = "ok"
 
+    writer_models = {config.MODELS.get(schemas.spec(name)["model"], "") for name in results}
     run_record = {
         "id": run_id,
+        "critic_shares_model": config.MODEL_CRITIC in writer_models,
         "doc_name": doc_name,
         "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "words": words,
@@ -241,7 +292,17 @@ def run(
     return run_record
 
 
-def _produce(output: str, context: str, evidence: str, depth: str, call, record, emit) -> dict:
+def _produce(
+    output: str,
+    context: str,
+    evidence: str,
+    full_text: str,
+    depth: str,
+    call,
+    record,
+    emit,
+    deadline: float | None = None,
+) -> dict:
     """Write one output, then let the critic send it back until it passes.
 
     Returns {"object", "score", "defects", "rounds", "status", "error"}.
@@ -251,34 +312,34 @@ def _produce(output: str, context: str, evidence: str, depth: str, call, record,
     feedback = ""
     best: dict | None = None
     best_score = 0
+    best_defects: list[str] = []
     defects: list[str] = []
+    # The retry after a broken reply asks for a shorter output, and the critic
+    # has to judge it at that depth or it flags the missing items.
+    active_depth = depth
 
-    try:
-        draft, usage = agents.write(
+    def draft_once(depth_used: str, feedback_text: str, previous: dict | None = None):
+        return agents.write(
             output=output,
             chunk=context,
-            part=1,
-            parts=1,
-            depth=depth,
-            feedback="",
+            depth=depth_used,
+            feedback=feedback_text,
+            previous_draft=previous,
             call=call,
         )
+
+    try:
+        draft, usage = draft_once(active_depth, "")
         record(output, schemas.spec(output)["model"], _ms(step_started), usage, "first draft")
     except Exception as exc:  # noqa: BLE001 - a bad step must not end the run
         # A malformed reply is usually a reply that was too long to finish.
         # Ask once more, briefly, before giving up on the output.
         try:
-            draft, usage = agents.write(
-                output=output,
-                chunk=context,
-                part=1,
-                parts=1,
-                depth="short",
-                feedback=(
-                    "- Your last reply was not valid JSON. Return JSON only, and keep "
-                    "it short: fewer items, one sentence per field."
-                ),
-                call=call,
+            active_depth = "short"
+            draft, usage = draft_once(
+                active_depth,
+                "- Your last reply was not valid JSON. Return JSON only, and keep "
+                "it short: fewer items, one sentence per field.",
             )
             record(output, schemas.spec(output)["model"], _ms(step_started), usage, "retry")
         except Exception:  # noqa: BLE001
@@ -295,7 +356,12 @@ def _produce(output: str, context: str, evidence: str, depth: str, call, record,
             step_started = time.perf_counter()
             try:
                 verdict, usage = agents.critique(
-                    output, draft, evidence, depth=depth, call=call
+                    output,
+                    draft,
+                    evidence,
+                    depth=active_depth,
+                    grounding=full_text,
+                    call=call,
                 )
                 defects = verdict["defects"]
                 score = verdict["score"]
@@ -307,8 +373,8 @@ def _produce(output: str, context: str, evidence: str, depth: str, call, record,
                     f"score {score}/5, {len(defects)} defects",
                 )
             except Exception as exc:  # noqa: BLE001 - a bad step must not end the run
-                # No critic available: ship the draft, but say so honestly.
-                record(output, "critique", _ms(step_started), {}, f"unavailable: {exc}")
+                # No critic available: ship the draft and mark it unverified.
+                record(output, "-", _ms(step_started), {}, f"critic unavailable: {exc}")
                 return {
                     "object": draft,
                     "score": None,
@@ -319,12 +385,13 @@ def _produce(output: str, context: str, evidence: str, depth: str, call, record,
                 }
 
             if score > best_score:
-                best, best_score = draft, score
+                # Keep the defects that belong to the draft we would ship.
+                best, best_score, best_defects = draft, score, defects
             if score >= config.PASS_SCORE:
                 return {
                     "object": draft,
                     "score": score,
-                    "defects": [],
+                    "defects": defects,
                     "rounds": rounds,
                     "status": "ok",
                     "error": None,
@@ -353,38 +420,62 @@ def _produce(output: str, context: str, evidence: str, depth: str, call, record,
             return {
                 "object": best,
                 "score": best_score or None,
-                "defects": defects,
+                "defects": best_defects,
                 "rounds": rounds,
                 "status": "flagged",
                 "error": "below the quality bar after repairs; review before use",
             }
+
+        if deadline is not None and time.perf_counter() > deadline:
+            emit(output, f"{output}: out of time, keeping the best draft")
+            if best is not None:
+                return {
+                    "object": best,
+                    "score": best_score or None,
+                    "defects": best_defects,
+                    "rounds": rounds,
+                    "status": "flagged",
+                    "error": "the run reached its time limit before the repairs finished",
+                }
+            if schemas.usable(output, draft):
+                return {
+                    "object": draft,
+                    "score": None,
+                    "defects": defects,
+                    "rounds": rounds,
+                    "status": "flagged",
+                    "error": "the run reached its time limit before the repairs finished",
+                }
+            return _failed(output, "the run reached its time limit")
 
         rounds += 1
         emit(output, f"{output}: repairing, round {rounds}")
         step_started = time.perf_counter()
         feedback = "\n".join(f"- {d}" for d in defects) or "- the shape was invalid"
         try:
-            draft, usage = agents.write(
-                output=output,
-                chunk=context,
-                part=1,
-                parts=1,
-                depth=depth,
-                feedback=feedback,
-                call=call,
+            # The rejected draft goes back with the defects: each call is
+            # stateless, so without it a repair is a blind rewrite.
+            draft, usage = draft_once(active_depth, feedback, previous=draft)
+            record(
+                output, schemas.spec(output)["model"], _ms(step_started), usage, f"round {rounds}"
             )
-            record(output, schemas.spec(output)["model"], _ms(step_started), usage, f"round {rounds}")
         except Exception as exc:  # noqa: BLE001 - a bad step must not end the run
             if best:
                 return {
                     "object": best,
                     "score": best_score,
-                    "defects": defects,
+                    "defects": best_defects,
                     "rounds": rounds,
                     "status": "flagged",
                     "error": f"repair failed, shipping the best draft: {exc}",
                 }
             return _failed(output, f"repair failed: {exc}")
+
+
+def _cache_key(group: str) -> str:
+    """A key for one extraction group: the text and the settings that shape it."""
+    raw = f"{group}|{config.EXTRACT_WINDOW}|{config.MAX_EXTRACT_CALLS}|{config.MODEL_FAST}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
 def _failed(output: str, error: str) -> dict:

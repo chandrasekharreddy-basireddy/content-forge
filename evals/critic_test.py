@@ -34,7 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from pipeline import agents, ingest, llm  # noqa: E402
+from pipeline import agents, ingest, llm, runner  # noqa: E402
 
 DEFAULT_DOC = ROOT / "evals" / "testset" / "04_solar_power_in_india.txt"
 
@@ -45,20 +45,23 @@ INVENTED = (
 
 
 def summarise(text: str, call) -> tuple[str, dict]:
-    """One extract pass and one write pass, enough to have a draft to corrupt."""
+    """One extract pass and one write pass, enough to have a draft to corrupt.
+
+    It goes through the same grouping and the same context builder the runner
+    uses, so this measures the pipeline and not a lookalike.
+    """
+    chunks = ingest.chunk_text(text)
     facts, numbers = [], []
-    for index, chunk in enumerate(ingest.chunk_text(text), start=1):
+    for index, group in enumerate(runner.group_chunks(chunks), start=1):
         try:
-            result, _ = agents.extract(chunk, index, 1, call=call)
+            result, _ = agents.extract(group, index, 1, call=call)
             facts += result["facts"]
             numbers += result["numbers"]
-        except Exception:  # noqa: BLE001 - a missing chunk must not stop the test
+        except Exception:  # noqa: BLE001 - a missing group must not stop the test
             continue
 
-    context = "\n".join(facts) + "\n" + "\n".join(numbers) + "\n\n" + text[:4000]
-    draft, _ = agents.write(
-        output="summary", chunk=context, part=1, parts=1, depth="standard", call=call
-    )
+    context = runner.build_context(chunks, facts, numbers)
+    draft, _ = agents.write(output="summary", chunk=context, depth="standard", call=call)
     return str(draft.get("summary", "")), draft
 
 

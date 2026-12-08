@@ -33,9 +33,8 @@ jobs:
 
       - name: Pipeline smoke test on the fake model
         # Assert the outcome, not just the exit code: a run where every output
-        # was flagged still exits 0.
-        env:
-          GROUNDING_CHECK: "false"
+        # was flagged still exits 0. Grounding stays on: the fake quotes the
+        # document now, so a false positive here is a real regression.
         run: |
           python scripts/cli.py evals/testset/01_water_budget.txt --fake \
             --outputs summary quiz --no-save --no-write | tee smoke.txt

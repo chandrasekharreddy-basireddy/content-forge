@@ -30,7 +30,7 @@ LANGUAGES = {
 }
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, max_entries=32, ttl=3600)
 def read_upload(name: str, data: bytes) -> str:
     """Parse the upload once instead of on every rerun."""
     return ingest.read_document(name, data)
@@ -160,7 +160,11 @@ def app_screen(user: dict) -> None:
             log_out()
             st.rerun()
 
-    st.title("Content Forge")
+    head, action = st.columns([4, 1])
+    head.title("Content Forge")
+    if action.button("Log out", key="logout-header"):
+        log_out()
+        st.rerun()
 
     if not config.has_api_key():
         st.warning(
@@ -211,15 +215,21 @@ def build_tab(user: dict) -> None:
         st.info("Upload a PDF, DOCX, TXT or MD file to begin.", icon="📄")
         return
 
-    if st.session_state.get("last_doc") not in (None, uploaded.name):
-        st.session_state.pop("last_run", None)
-        st.session_state.pop("last_doc", None)
-
     data = uploaded.getvalue()
+    key = ingest.document_key(uploaded.name, data)
+    if st.session_state.get("last_key") not in (None, key):
+        # A file saved again under the same name is still a new document.
+        st.session_state.pop("last_run", None)
+        st.session_state["last_key"] = key
+        st.session_state["last_doc"] = uploaded.name
+
     try:
         text = read_upload(uploaded.name, data)
     except ingest.IngestError as exc:
         st.error(str(exc))
+        return
+    except Exception as exc:  # noqa: BLE001 - a bad file must not show a traceback
+        st.error(f"That file could not be read: {exc}")
         return
 
     words = ingest.word_count(text)
@@ -237,6 +247,7 @@ def build_tab(user: dict) -> None:
         if result:
             st.session_state["last_run"] = result
             st.session_state["last_doc"] = uploaded.name
+            st.session_state["last_key"] = key
 
     if st.session_state.get("last_run"):
         show_result(st.session_state["last_run"], st.session_state.get("last_doc", ""))
@@ -264,7 +275,11 @@ def run_pipeline(user, doc_name, text, chosen, translate, language) -> dict | No
         st.error(f"The run failed: {exc}")
         return None
 
-    if not store.save_run(result, user_id=user["id"]):
+    try:
+        saved = store.save_run(result, user_id=user["id"])
+    except Exception:  # noqa: BLE001 - the result on screen matters more
+        saved = False
+    if not saved:
         st.warning("The run finished but could not be saved to the history.")
 
     progress.update(
@@ -409,7 +424,7 @@ def history_tab(user: dict) -> None:
         c.metric("Average score", "-")
     d.metric("Total cost", f"₹{summary['cost_inr']:.4f}")
 
-    st.dataframe(runs)
+    st.dataframe(pd.DataFrame(runs).drop(columns=["user_id"], errors="ignore"))
 
     st.download_button(
         "Download your runs as CSV",

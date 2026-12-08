@@ -89,3 +89,26 @@ def test_docx_round_trip(tmp_path):
 
     text = ingest.read_document("report.docx", buffer.getvalue())
     assert "prototype shipped in March" in text
+
+
+def test_a_password_protected_pdf_is_a_clean_error():
+    """It used to raise pypdf's FileNotDecryptedError over the whole page."""
+    import io
+
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.encrypt("secret")
+    buffer = io.BytesIO()
+    writer.write(buffer)
+
+    with pytest.raises(ingest.IngestError, match="password protected"):
+        ingest.read_document("locked.pdf", buffer.getvalue())
+
+
+def test_the_same_name_with_different_bytes_is_a_different_document():
+    first = ingest.document_key("notes.txt", b"version one")
+    second = ingest.document_key("notes.txt", b"version two")
+    assert first != second
+    assert first == ingest.document_key("notes.txt", b"version one")

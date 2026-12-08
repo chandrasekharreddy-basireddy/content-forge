@@ -7,6 +7,7 @@ Three public functions:
     chunk_text(text)           split into overlapping chunks for the model
 """
 
+import hashlib
 import io
 import re
 from pathlib import Path
@@ -49,6 +50,15 @@ def read_document(name: str, data: bytes) -> str:
     return text
 
 
+def document_key(name: str, data: bytes) -> str:
+    """Identify an upload by name and content.
+
+    The app uses this to notice that a file with the same name is a different
+    document, so the previous run's results are not left on screen.
+    """
+    return f"{name}:{hashlib.sha1(data).hexdigest()}"
+
+
 def _read_pdf(data: bytes) -> str:
     """PDF text, page by page. Scanned pages come back empty by design."""
     try:
@@ -58,21 +68,28 @@ def _read_pdf(data: bytes) -> str:
 
     try:
         reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted:
+            # Reading the page tree of an encrypted file raises, so say what
+            # it is instead of letting pypdf's error reach the user.
+            raise IngestError(
+                "that PDF is password protected. Remove the password and upload it again."
+            )
+        if len(reader.pages) > 300:
+            raise IngestError("that PDF has more than 300 pages. Split it first.")
+
+        pages = []
+        for page in reader.pages:
+            try:
+                page_text = page.extract_text() or ""
+            except Exception:  # a broken page should not kill the whole document
+                page_text = ""
+            if page_text.strip():
+                pages.append(page_text.strip())
+        return "\n\n".join(pages)
+    except IngestError:
+        raise
     except Exception as exc:  # pypdf raises a family of errors, none of them ours
         raise IngestError(f"that file could not be read as a PDF: {exc}") from exc
-
-    if len(reader.pages) > 300:
-        raise IngestError("that PDF has more than 300 pages. Split it first.")
-
-    pages = []
-    for page in reader.pages:
-        try:
-            page_text = page.extract_text() or ""
-        except Exception:  # a broken page should not kill the whole document
-            page_text = ""
-        if page_text.strip():
-            pages.append(page_text.strip())
-    return "\n\n".join(pages)
 
 
 def _read_docx(data: bytes) -> str:

@@ -67,8 +67,8 @@ MODELS = {"strong": MODEL_STRONG, "fast": MODEL_FAST}
 # The API default is 2048 tokens, which truncates a quiz mid-JSON.
 MAX_TOKENS = int(_num("LLM_MAX_TOKENS", 4096))
 
-# Low, because we want JSON and not creative prose.
-TEMPERATURE = _num("LLM_TEMPERATURE", 0.3)
+# Low, because we want JSON that follows the counts, not creative prose.
+TEMPERATURE = _num("LLM_TEMPERATURE", 0.2)
 
 RETRIES = int(_num("LLM_RETRIES", 3))
 TIMEOUT = _num("LLM_TIMEOUT", 90)

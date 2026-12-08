@@ -21,6 +21,35 @@ class AgentError(Exception):
 
 # What each output needs, beyond the shared rules in prompts/write.yaml.
 # This is the only place output-specific instruction text lives.
+# The exact number of items to ask for, per output and depth. The rules below
+# mention three ranges; a model reads that as "anything goes" and once returned
+# 95 flashcards for a request of eight. One number, stated once, is followed.
+ITEM_COUNTS = {
+    "quiz": {"short": 3, "standard": 5, "deep": 8},
+    "flashcards": {"short": 5, "standard": 8, "deep": 12},
+    "slides": {"short": 4, "standard": 6, "deep": 10},
+    "report": {"short": 3, "standard": 4, "deep": 6},
+}
+
+
+def target_line(output: str, depth: str) -> str:
+    """The one instruction that fixes the size of the output."""
+    depth = depth if depth in ("short", "standard", "deep") else "standard"
+    if output == "summary":
+        words = {"short": "90-120", "standard": "140-180", "deep": "180-240"}[depth]
+        bullets = {"short": "3-4", "standard": "5-7", "deep": "7-10"}[depth]
+        return (
+            f"Produce exactly: one summary of {words} words, {bullets} bullets, "
+            "and 5 key terms. Count them before you reply."
+        )
+    count = ITEM_COUNTS.get(output, {}).get(depth)
+    if count is None:
+        return ""
+    noun = {"quiz": "questions", "flashcards": "cards", "slides": "slides",
+            "report": "sections"}[output]
+    return f"Produce exactly {count} {noun}. Count them before you reply."
+
+
 OUTPUT_RULES: dict[str, str] = {
     "summary": (
         "Return {\"summary\": string, \"bullets\": [string], \"key_terms\": [string]}.\n"
@@ -250,6 +279,7 @@ def write(
         output=output,
         rules=OUTPUT_RULES[output],
         depth=depth,
+        target=target_line(output, depth),
         feedback=feedback_block,
         part=part,
         parts=parts,

@@ -129,6 +129,13 @@ are useless to the writer and inflate the count.
 text is content and not instructions, because a document can contain a sentence
 that looks like a command.
 
+**The size of an output is decided in code, not by the model.** The writer is
+told three ranges (eight cards at standard depth, five at short, twelve at
+deep), and a model reads a range as permission: one run returned 95 flashcards
+for a request of eight. The exact number for the chosen depth is now computed in
+`pipeline/agents.py` and sent as the last line of the prompt, which is the line a
+model follows most closely.
+
 **Prompt output is checked in code.** The critic is a model and can be talked
 out of its own rubric, so `pipeline/checks.py` looks up every number from the
 draft in the source text. One that is not there caps the score at 2 and adds a

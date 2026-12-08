@@ -14,6 +14,7 @@ from . import agents, config, ingest, llm, schemas
 
 MAX_CONTEXT_CHARS = 7000  # what the writers actually see
 MAX_EVIDENCE_CHARS = 12000  # what the critic checks the numbers against
+MIN_SOURCE_CHARS = 2500  # the writer always sees this much raw text
 
 
 def run(
@@ -432,16 +433,24 @@ def group_chunks(
 
 
 def build_context(chunks: list[str], facts: list[str], numbers: list[str]) -> str:
-    """What the writers see: the facts first, then as much raw text as fits."""
-    parts: list[str] = []
-    if facts:
-        parts.append("FACTS FROM THE DOCUMENT:\n" + "\n".join(f"- {f}" for f in facts))
-    if numbers:
-        parts.append("NUMBERS, EXACTLY AS WRITTEN:\n" + "\n".join(f"- {n}" for n in numbers))
-    parts.append("SOURCE TEXT:\n" + "\n\n".join(chunks))
+    """What the writers see: the facts first, then as much raw text as fits.
 
-    context = "\n\n".join(parts)
-    return context[:MAX_CONTEXT_CHARS]
+    On a long document the facts alone used to fill the budget and the source
+    text was cut entirely, so the writer worked from summaries of summaries.
+    The facts are capped and the text keeps a floor.
+    """
+    head: list[str] = []
+    if facts:
+        head.append("FACTS FROM THE DOCUMENT:\n" + "\n".join(f"- {f}" for f in facts[:60]))
+    if numbers:
+        head.append(
+            "NUMBERS, EXACTLY AS WRITTEN:\n" + "\n".join(f"- {n}" for n in numbers[:40])
+        )
+
+    room = MAX_CONTEXT_CHARS - len("\n\n".join(head)) - len("SOURCE TEXT:\n") - 2
+    room = max(MIN_SOURCE_CHARS, room)
+    text = "\n\n".join(chunks)[:room]
+    return "\n\n".join([*head, "SOURCE TEXT:\n" + text])
 
 
 def _translation_source(results: dict, text: str) -> str:

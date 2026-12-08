@@ -33,3 +33,5 @@ user: |
   """
 
   Produce the {output} for this document.
+
+  {target}

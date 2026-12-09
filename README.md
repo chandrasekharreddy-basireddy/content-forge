@@ -1,233 +1,184 @@
 # Content Forge
 
-A GenAI platform that turns one document into study material: summaries, quizzes,
-flashcards, reports and slide outlines, plus a translation of the summary.
+One document in. A summary, a quiz, flashcards, a report and a slide outline
+out — plus a translation of the summary.
 
-Built for **CDS208 - Emerging Tools and Applications**, Option 8:
-*GenAI Platform for Automated Content Transformation*.
+**Project:** CDS208 — Emerging Tools and Applications, Option 8: *GenAI Platform
+for Automated Content Transformation*
 
 | | |
 |---|---|
 | Student | Chandra Sekhar Basireddy |
-| Roll number | 252205992 |
+| Roll number | 250200299 |
 | Institution | School of Computing and Data Science, Sai University |
 | Type | Solo project |
-| Model provider | Sarvam AI (chat completions V2 + translation endpoint) |
+| Live app | https://content-forge.streamlit.app |
+| Repository | github.com/chandrasekharreddy-basireddy/content-forge |
 
-Live app: not deployed yet. Section 5 runs it locally; section 6 deploys it.
+---
 
 ## 1. What it does
 
 Log in, upload a PDF, DOCX, TXT or MD file, and the app produces up to five
-outputs plus an optional translation:
+outputs plus a translation:
 
 | Output | What you get |
 |---|---|
-| Summary | 120-180 words of prose, four to seven takeaways and key terms |
+| Summary | 120-180 words of prose, takeaways, and key terms |
 | Quiz | An interactive quiz: pick an option, get marked, see your score |
 | Flashcards | A flip-card deck you click through, with arrow keys |
 | Report | A titled document with headed sections |
 | Slide outline | A deck you page through, with speaker notes on demand |
-| Translation | The summary in Hindi, Tamil, Telugu or another supported language |
+| Translation | The summary in Hindi, Bengali, Tamil, Telugu and seven more |
 
-Downloads differ by output: the summary as Markdown, Word or JSON; the quiz,
-flashcards and slide outline as Markdown, Word, PowerPoint, CSV or JSON; the
-report as Markdown, Word, PowerPoint or JSON; the translation as plain text.
-Every run is saved to the account that made it and shows up in that account's
-History tab, which can also be exported as a CSV.
+Every output opens in its own card with the score a critic gave it, and every
+output can be downloaded. A failed output does not take the others down with it:
+the run is marked `partial` and the rest are still there.
 
 ## 2. How it works
 
+Four agents, coordinated by one function in `pipeline/runner.py`:
+
 ```
-document -> chunks -> facts -> plan -> write -> critique -> repair -> files
+document → chunks → [extractor] → planner → per output:
+                                              writer → code check → critic
+                                                 ↑                    │
+                                                 └───── defects ──────┘   (max 2 repairs)
+                                          → translation → packaging
 ```
 
-1. **Read.** The upload is converted to plain text and split into overlapping
-   chunks of about 1,200 characters.
-2. **Extract.** Chunks are packed into a few groups and each group is reduced to
-   a list of facts and numbers. A long document therefore costs a handful of
-   calls instead of one per chunk.
-3. **Plan.** The planner agent picks which outputs suit the document and how
-   deep to go. The plan is filtered against what the app allows.
-4. **Write and critique.** A writer drafts one output as JSON. A critic agent
-   scores it out of 5 against the source and lists defects. Anything below 4
-   goes back to the writer with those defects, at most twice.
-5. **Check the numbers in code.** Every number in a draft is looked up in the
-   source text. A number that is not there caps the score at 2, whatever the
-   model said.
-6. **Export.** The validated object becomes Markdown, Word, PowerPoint, CSV or
-   JSON. Each output fails on its own, so one bad quiz does not lose the summary.
+1. **Extractor** reduces groups of chunks to facts and numbers.
+2. **Planner** picks which outputs suit the document and how deep to go. It runs
+   when you switch on *Let the planner choose the outputs*, or from the CLI.
+3. **Writer** drafts one output as JSON, constrained by a schema.
+4. **Critic** scores the draft out of 5 and names its defects. Below 4, the
+   defects go back to the writer with the rejected draft, and it repairs — at
+   most twice. The best-scoring draft is the one that ships.
 
-The whole workflow is in `pipeline/runner.py` and uses no orchestration
-framework - one `for` loop over the outputs and one `while` loop for repairs.
-Every step appends a row to a trace that is shown in the app.
+Between the writer and the critic, `pipeline/checks.py` looks up **every number
+in the draft against the document**. A figure that is not there caps the score
+at 2 whatever the critic said. The check is code, so the model cannot overrule
+it.
 
-## 3. Accounts and the admin view
+Every step appends a row to a trace — step, model, milliseconds, tokens — which
+is shown under each result and can be downloaded as JSON.
 
-The app opens on a login screen with two tabs: **Log in** and **Create account**.
-An account needs an email and a password of at least eight characters. The name
-is optional.
-Passwords are stored as a salted PBKDF2-SHA256 hash in SQLite, never in plain
-text.
+## 3. Accounts
 
-Each account sees only its own history. An admin account additionally gets an
-**Admin** tab with:
+- **Create account** on the first screen: name, email, password of 8+ characters.
+  Passwords are stored as a salted PBKDF2-SHA256 hash.
+- **History is per user.** Each run is stored with the account that made it, and
+  the History tab, its counters and its CSV export are all filtered by owner.
+- **Admin** sees a third tab: accounts, runs, outputs produced, total cost, what
+  people generate most, cost per day, how runs ended, the most used documents,
+  every account with its spend, and every run from every user as a CSV.
 
-- accounts, runs, outputs produced and total cost
-- a chart of which output types are used most (summary, quiz, flashcards...)
-- cost per day
-- how runs ended (ok, partial, failed)
-- the most used documents
-- a table of every account with its run count and spend
-- recent runs from all users, downloadable as a CSV
-
-The admin account comes from two settings. Add them to `.env` or to the app
-secrets:
+To create the admin account, set both values in Streamlit secrets:
 
 ```toml
 ADMIN_EMAIL = "you@example.com"
-ADMIN_PASSWORD = "choose-a-password"
+ADMIN_PASSWORD = "at-least-8-characters"
 ```
-
-The account is created the first time the app starts, and the password follows
-whatever is in the settings. Leave both blank and no admin exists, which is the
-right default for a fresh clone.
-
-### What you can change while running it
-
-- **Let the planner choose the outputs** - off, you pick from the list; on, the
-  planner reads the document (and the extracted facts) and picks.
-- **Depth** - auto, short, standard or deep. Depth decides how many items each
-  output gets.
-- **Also translate the summary** - Hindi, Tamil, Telugu and seven more.
 
 ## 4. Technologies
 
-| Layer | Used |
-|---|---|
-| Language | Python 3.11+ |
-| LLM | Sarvam AI, chat completions V2 with JSON Schema response format |
-| Translation | Sarvam `mayura:v1` |
-| UI | Streamlit |
-| Prompts | YAML files in `prompts/`, loaded with PyYAML |
-| Storage | SQLite (optional Supabase mirror) |
-| Exports | python-docx, python-pptx, csv, json |
-| Tests | pytest, 197 tests, no network needed |
+| Part | What | Why |
+|---|---|---|
+| Language | Python 3.11+ | readable, and every library it needs is mature |
+| UI | Streamlit | a working interface in one file |
+| Model | Sarvam AI chat completions V2 | structured JSON output, Indian context |
+| Translation | Sarvam `/translate` (mayura) | purpose-built, billed per character |
+| Prompts | YAML in `prompts/` | editable and diffable without touching code |
+| Storage | SQLite, optional Supabase mirror | works offline; the mirror is a one-way copy |
+| Accounts | SQLite + PBKDF2-SHA256 | no external auth service needed |
+| Exports | Markdown, DOCX, PPTX, CSV, JSON | what a student actually hands in |
 
 ## 5. Run it locally
 
 ```bash
 git clone https://github.com/chandrasekharreddy-basireddy/content-forge.git
 cd content-forge
-
-python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-
-cp .env.example .env               # then paste your key into .env
+cp .env.example .env          # then paste your SARVAM_API_KEY into .env
 streamlit run app.py
 ```
 
-Get a key from <https://dashboard.sarvam.ai> and put it in `.env` as
-`SARVAM_API_KEY=...`. Nothing else is required; every other setting has a
-working default.
-
-Without a key you can still run the pipeline on the fake model:
+There is also a terminal runner, useful for seeing the whole trace:
 
 ```bash
-python scripts/cli.py evals/testset/01_water_budget.txt --fake --outputs summary quiz
+python scripts/cli.py document.pdf                       # needs a key
+python scripts/cli.py document.pdf --fake                # no key needed
+python scripts/cli.py document.pdf --outputs summary quiz --trace
 ```
 
 ## 6. Deploy on Streamlit Community Cloud
 
-1. Push this repository to GitHub (it is already public).
-2. Go to <https://share.streamlit.io> and sign in with GitHub.
-3. **New app** -> pick this repository, branch `main`, main file `app.py`.
-4. Open **Advanced settings**. Pick **Python 3.11** or **3.12** under the
-   Python version, then paste this into **Secrets**:
+1. Push this repository to GitHub.
+2. Go to <https://share.streamlit.io> → **Create app** → **Deploy a public app
+   from GitHub**.
+3. Repository `chandrasekharreddy-basireddy/content-forge`, branch `main`, main
+   file `app.py`.
+4. **Advanced settings**: Python **3.11** or **3.12** (not 3.10 — the code uses
+   `datetime.UTC`), and the secrets:
 
 ```toml
-SARVAM_API_KEY = "your-key-here"
+SARVAM_API_KEY = "sk_..."
 ADMIN_EMAIL = "you@example.com"
-ADMIN_PASSWORD = "choose-a-password"
+ADMIN_PASSWORD = "at-least-8-characters"
 ```
 
-5. Deploy. The first build installs `requirements.txt` and takes two or three
-   minutes.
+5. Deploy. After saving any secret, reboot the app (**⋮ → Reboot app**).
 
-Two things to know about the hosted version:
+## 7. What it costs
 
-- **Secrets, not `.env`.** There is no `.env` file on Streamlit Cloud, so the app
-  reads the same names from `st.secrets` (see `pipeline/config.py`).
+Cost is computed per call from the token counts and the rates in `.env`
+(`RATE_IN_PER_M`, `RATE_OUT_PER_M`, rupees per million tokens). Measured on a
+two-page document with the rates shipped in `.env.example`: about **₹0.20** for
+a summary and a quiz, and **₹0.65 to ₹1.00** for all five outputs. Those rates
+are placeholders — check the pricing page and put your own numbers in.
+
+Every run shows its cost and token count, and the History tab totals it.
+
+## 8. Limits
+
 - **Two limits per run.** A run stops starting new work at `RUN_COST_LIMIT_INR`
-  (₹5 by default) or `RUN_TIMEOUT_S` (240 seconds), and ships whatever it has
-  already produced.
-- **Daily limits.** Each account gets 20 runs a day (`RUNS_PER_DAY`) and the
-  whole deployment gets 60 runs and ₹100 a day (`GLOBAL_RUNS_PER_DAY`,
-  `GLOBAL_COST_PER_DAY_INR`): a per-account limit is bypassed by creating another
-  account. Failed runs are not counted. The admin is never limited.
-- **Sign-up is open by default.** Set `SIGNUP_OPEN=false` to close it and create
-  accounts yourself. There is no email verification, so the global cap is what
-  protects the key.
-- **The database resets.** Streamlit Cloud wipes the filesystem when the app
-  restarts, so accounts and history are lost on a reboot and the admin account is
-  recreated from the secrets. The optional Supabase mirror copies the run log
-  only and nothing reads it back, so it does not restore the History tab.
+  (₹5) or `RUN_TIMEOUT_S` (240 s) and ships what it already has.
+- **Daily limits.** 20 runs per account (`RUNS_PER_DAY`) and, across the whole
+  deployment, 60 runs and ₹100 (`GLOBAL_RUNS_PER_DAY`, `GLOBAL_COST_PER_DAY_INR`).
+  A per-account limit alone is bypassed by creating another account. Failed runs
+  are not counted. The admin is never limited.
+- **Sign-up is open.** Set `SIGNUP_OPEN=false` to close it and create accounts
+  yourself.
+- **Scanned PDFs need OCR first.** A PDF with no text layer is refused with a
+  message saying how many pages and characters were found.
 
-## 7. Project structure
+## 9. Project structure
 
 ```
-app.py                 Streamlit UI: upload, run, preview, download, history
+app.py                 the Streamlit app: accounts, build, history, admin
 pipeline/
-  config.py            every setting, from .env or Streamlit secrets
-  ingest.py            PDF, DOCX, TXT and MD to clean text, then chunks
+  config.py            every setting, read from .env or Streamlit secrets
   llm.py               the only file that talks to Sarvam
-  prompts.py           loads and fills the YAML prompts
-  agents.py            plan, write and critique agents
-  schemas.py           JSON Schema plus a hand-written validator per output
-  checks.py            number grounding and length checks, no model needed
-  runner.py            the workflow: chunk -> facts -> plan -> write -> critique
-  exports.py           Markdown, Word, PowerPoint, CSV and JSON exports
+  ingest.py            file in, clean text and chunks out
+  schemas.py           the contract for each output type
+  agents.py            extract, plan, write, critique
+  checks.py            the number and length checks that need no model
+  runner.py            the loop that strings the agents together
+  store.py             SQLite run log, per-user history, admin queries
+  auth.py              accounts, passwords, the admin flag
+  exports.py           Markdown, Word, PowerPoint, CSV and JSON
   widgets.py           the interactive quiz, flashcard and slide views
-  store.py             SQLite run log, per-user history, admin queries, fact cache
-  auth.py              accounts, password hashing, the admin flag
+  fake.py              an offline model, so the CLI runs without a key
 prompts/               five YAML prompts
-scripts/cli.py         run the pipeline from a terminal
-tests/                 197 offline tests, including the app screens
-evals/                 test documents, ROUGE-L and an LLM judge
+docs/report.md         the project report
 sql/schema.sql         the optional Supabase table and view
-.github/workflows/     CI: lint, tests and a fake-model smoke test
-docs/report.md         project report
-.env.example           every setting, with the secrets blank
+requirements.txt       dependencies
+requirements.lock      the versions this was tested with
+.env.example           the settings, with the secrets blank
+LICENSE                MIT
 ```
 
-## 8. Tests
+## 10. Declaration
 
-```bash
-pip install -r requirements-dev.txt
-pytest -q          # 197 tests, all offline
-ruff check .       # lint
-```
-
-The tests swap `llm.chat` for a fake model, so they never touch the network and
-never need an API key. CI runs the same commands on Python 3.11 and 3.12.
-
-## 9. Cost
-
-Cost is computed per call from token counts and the rates in `.env`
-(`RATE_IN_PER_M`, `RATE_OUT_PER_M`, rupees per million tokens). Every run shows
-its cost and token count in the app, and the History tab totals the cost.
-Measured on a two-page document with the rates shipped in `.env.example`: about
-₹0.20 for a summary and a quiz, and ₹0.65 to ₹1.00 for all five outputs. Those
-rates are placeholders, so check the pricing page and put your own numbers in.
-Set `RATE_TRANSLATE_PER_M` if you want translation counted too; it is 0 by
-default because it is billed per character.
-
-## 10. Limitations
-
-- Scanned PDFs have no text layer, so they need OCR before upload.
-- The number check catches unsourced figures, not unsourced claims.
-- The critic is a model, so its score is an opinion; that is why the number and
-  length checks are done in code instead.
-- Outputs are limited by what fits in the model's context: a very long document
-  is sampled, not read in full.
+Solo project. All code, prompts, documentation and the demonstration video were
+produced by Chandra Sekhar Basireddy (250200299) for CDS208, December 2026.

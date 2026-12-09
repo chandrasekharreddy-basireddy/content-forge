@@ -64,8 +64,7 @@ def main() -> int:
     call = None
     translate_fn = None
     if args.fake:
-        sys.path.insert(0, str(ROOT / "tests"))
-        from fakes import FakeModel, FakeTranslator  # noqa: PLC0415
+        from pipeline.fake import FakeModel, FakeTranslator  # noqa: PLC0415
 
         call = FakeModel(scores=[5] * 20)
         translate_fn = FakeTranslator()
